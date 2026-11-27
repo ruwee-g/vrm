@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  isPermissionGranted,
+  requestPermission,
+} from "@tauri-apps/plugin-notification";
+import {
   isLocalSpeechSupported,
   LocalMicRecorder,
   type LocalCaptureStats,
@@ -190,6 +194,14 @@ function languageCode(value: string): string {
 
 function isParakeetLanguage(value: string): boolean {
   return PARAKEET_LANGUAGES.has(languageCode(value));
+}
+
+async function requestNotificationAccess(): Promise<void> {
+  try {
+    if (await isPermissionGranted()) return;
+    const permission = await requestPermission();
+    if (permission === "denied") return;
+  } catch {}
 }
 
 function clamp(value: number, min: number, max: number) {
@@ -2878,6 +2890,15 @@ export default function Settings() {
                       description="Взгляд при наведении и короткая реакция при клике по модели."
                       checked={selected.interactionResponses ?? true}
                       onChange={(value) => updateCharacter({ interactionResponses: value })}
+                    />
+                    <ToggleRow
+                      label="Проактивные сообщения"
+                      description="Персонаж может сам написать в чат после паузы."
+                      checked={selected.proactive ?? true}
+                      onChange={(value) => {
+                        updateCharacter({ proactive: value });
+                        if (value) void requestNotificationAccess();
+                      }}
                     />
                   </div>
 

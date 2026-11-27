@@ -69,6 +69,17 @@ export type GroupSummaryRequest = {
   signal: AbortSignal;
 };
 
+export type ProactiveReplyKind = "idle" | "greeting";
+
+export type ProactiveReplyArgs = {
+  settings: AppSettings;
+  character: Character;
+  history: ChatMessage[];
+  summary?: string | null;
+  kind: ProactiveReplyKind;
+  signal?: AbortSignal;
+};
+
 type ChatTurn = { role: "user" | "assistant"; content: string };
 
 type GroupConfig = {
@@ -329,13 +340,26 @@ async function requestViaApi(
     throw new Error("Укажите Base URL и модель API в настройках");
   }
   if (signal.aborted) throw new Error("Запрос отменён");
-  // API: temperature: 1 безопасен для OpenAI-совместимых провайдеров и обязателен для Kimi.
-  const content = await apiChatCompletion(baseUrl, api.apiKey ?? "", model, {
-    ...body,
-    temperature: 1,
+  let onAbort: (() => void) | null = null;
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new Error("Запрос отменён"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
   });
-  if (signal.aborted) throw new Error("Запрос отменён");
-  return content;
+  try {
+    // API: temperature: 1 безопасен для OpenAI-совместимых провайдеров и обязателен для Kimi.
+    const content = await Promise.race([
+      apiChatCompletion(baseUrl, api.apiKey ?? "", model, {
+        ...body,
+        temperature: 1,
+      }),
+      cancelled,
+    ]);
+    if (signal.aborted) throw new Error("Запрос отменён");
+    return content;
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
 }
 
 async function postChatCompletion(
@@ -459,6 +483,65 @@ export async function requestChatReply({
     },
     signal,
   );
+}
+
+export async function requestProactiveReply({
+  settings,
+  character,
+  history,
+  summary,
+  kind,
+  signal,
+}: ProactiveReplyArgs): Promise<string> {
+  const recent = trimRecent(history.filter((message) => !message.pending));
+  const systemParts = [
+    characterSystemText(character, settings),
+    personaSystemBlock(settings),
+    realTimeSystemBlock(character),
+  ];
+  if (summary?.trim()) {
+    systemParts.push(
+      `Краткое резюме более ранней части беседы:\n${summary.trim().slice(0, SUMMARY_MAX_CHARS)}`,
+    );
+  }
+  const contextHint =
+    kind === "greeting"
+      ? "Пользователь вернулся после отсутствия: поприветствуй его первой, естественно и по-свойски."
+      : "Прошла пауза: начни разговор сам, как будто тебе захотелось что-то сказать.";
+  systemParts.push(
+    [
+      "Пользователь ничего не написал: начни разговор сам, не дожидаясь его обращения.",
+      contextHint,
+      "Выведи только одну короткую реплику от лица персонажа, 1–2 предложения.",
+      "Не пиши за пользователя, не добавляй narration, описаний действий, мимики или мыслей.",
+      "Не говори, что ты ИИ или ассистент, и не объясняй произошедшее.",
+    ].join(" "),
+    REACTION_PROMPT_HINT,
+  );
+
+  const controller = new AbortController();
+  const forwardAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", forwardAbort, { once: true });
+  }
+
+  try {
+    return await postChatCompletion(
+      settings,
+      {
+        messages: [
+          { role: "system", content: systemParts.filter(Boolean).join("\n\n") },
+          ...(await historyTurns(recent, settings)),
+        ],
+        temperature: 0.8,
+        max_tokens: 160,
+      },
+      controller.signal,
+    );
+  } finally {
+    signal?.removeEventListener("abort", forwardAbort);
+  }
 }
 
 export async function requestChatSummary({

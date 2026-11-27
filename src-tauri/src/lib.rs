@@ -586,6 +586,8 @@ struct Character {
     music_reactivity: bool,
     #[serde(default = "default_true")]
     interaction_responses: bool,
+    #[serde(default = "default_true")]
+    proactive: bool,
 }
 
 impl Default for Character {
@@ -604,6 +606,7 @@ impl Default for Character {
             idle_intensity: IdleIntensity::Medium,
             music_reactivity: true,
             interaction_responses: true,
+            proactive: true,
         }
     }
 }
@@ -636,6 +639,8 @@ struct StoredCharacter {
     music_reactivity: bool,
     #[serde(default = "default_true")]
     interaction_responses: bool,
+    #[serde(default = "default_true")]
+    proactive: bool,
 }
 
 impl From<&Character> for StoredCharacter {
@@ -655,6 +660,7 @@ impl From<&Character> for StoredCharacter {
             idle_intensity: character.idle_intensity,
             music_reactivity: character.music_reactivity,
             interaction_responses: character.interaction_responses,
+            proactive: character.proactive,
         }
     }
 }
@@ -683,6 +689,8 @@ struct PrereleaseCharacterSeed {
     music_reactivity: bool,
     #[serde(default = "default_true")]
     interaction_responses: bool,
+    #[serde(default = "default_true")]
+    proactive: bool,
 }
 
 fn normalize_character_models(characters: &mut [StoredCharacter]) {
@@ -1269,6 +1277,7 @@ fn seed_prerelease_characters(app: &AppHandle) -> Result<Vec<StoredCharacter>, S
         idle_intensity: seed.idle_intensity,
         music_reactivity: seed.music_reactivity,
         interaction_responses: seed.interaction_responses,
+        proactive: seed.proactive,
     }];
     normalize_character_models(&mut characters);
     Ok(characters)
@@ -1546,6 +1555,7 @@ fn read_characters(app: AppHandle) -> Result<Vec<Character>, String> {
             idle_intensity: item.idle_intensity,
             music_reactivity: item.music_reactivity,
             interaction_responses: item.interaction_responses,
+            proactive: item.proactive,
         })
         .collect())
 }
@@ -2834,6 +2844,7 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init());
 
     #[cfg(feature = "prerelease")]

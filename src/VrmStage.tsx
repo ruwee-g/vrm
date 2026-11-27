@@ -99,6 +99,7 @@ const DEFAULT_ACTIVITY_SETTINGS: CharacterActivitySettings = {
   idleIntensity: "medium",
   musicReactivity: true,
   interactionResponses: true,
+  proactive: true,
 };
 
 const RELAXED_HAND_ROTATIONS: Array<[VRMHumanBoneName, number, number, number]> = [

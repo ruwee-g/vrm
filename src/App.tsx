@@ -3,6 +3,7 @@ import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import Settings from "./Settings";
 import VrmStage, { type VrmStageHandle } from "./VrmStage";
+import { useProactiveActivity } from "./useProactiveActivity";
 import {
   startUpdateWatcher,
   subscribeToUpdates,
@@ -456,7 +457,7 @@ function MainApp() {
   const sendBotMessage = (
     rawText: string,
     options: { speakerId?: string; chatId?: string } = {},
-  ) => {
+  ): Promise<boolean> => {
     const { text, reaction } = parseReaction(rawText);
     const chatId = options.chatId ?? chatKeyRef.current;
     const grouped = chatId.startsWith("group:");
@@ -474,15 +475,19 @@ function MainApp() {
       messagesRef.current = next;
       setMessages(next);
     }
-    void appendChatMessage(chatId, message).catch((error) =>
-      console.error("Не удалось сохранить сообщение", error),
-    );
     if (reaction && chatId === chatKeyRef.current) {
       triggerReaction(
         reaction,
         speakerId === groupPartnerIdRef.current ? "partner" : "primary",
       );
     }
+    return appendChatMessage(chatId, message).then(
+      () => true,
+      (error) => {
+        console.error("Не удалось сохранить сообщение", error);
+        return false;
+      },
+    );
   };
 
   const splitGroupReply = (
@@ -673,6 +678,7 @@ function MainApp() {
     const all = await readLocalChat(chatId);
     const pending = all.filter((message) => message.from === "user" && message.pending);
     if (!pending.length) return;
+    noteInteraction();
 
     const selected = pending.slice(-MAX_PENDING_REPLY);
     const skipped = pending.slice(0, pending.length - selected.length);
@@ -706,6 +712,7 @@ function MainApp() {
       setChatError("Персонаж не найден");
       return;
     }
+    noteInteraction();
 
     generationRef.current?.controller.abort();
     generationRef.current = null;
@@ -1290,6 +1297,24 @@ function MainApp() {
   const visionEnabled = apiMode ? apiVision : localVision;
   const apiReady = apiMode && apiConfigured && !apiDisabled;
   const llmLoaded = apiMode ? apiReady : modelState.status === "loaded";
+  const llmLoadedRef = useRef(llmLoaded);
+  llmLoadedRef.current = llmLoaded;
+  const { noteInteraction } = useProactiveActivity({
+    settingsRef,
+    charactersRef,
+    activeCharacterIdRef,
+    chatKeyRef,
+    messagesRef,
+    groupPartnerIdRef,
+    generationRef,
+    generationRequestIdRef,
+    readyRef: llmLoadedRef,
+    enqueueLlm,
+    currentChatKey,
+    sendBotMessage,
+    readLocalChat,
+    setGenerating,
+  });
   const modelShown = llmLoaded || modelOnly;
   const avatarVisible = !modelShown || (modelWaking && !modelRevealing);
   const stageBlurred = modelWaking && !modelRevealing;

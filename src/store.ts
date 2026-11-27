@@ -97,6 +97,7 @@ export type Character = {
   idleIntensity?: IdleIntensity;
   musicReactivity?: boolean;
   interactionResponses?: boolean;
+  proactive?: boolean;
 };
 
 export type CharacterActivitySettings = {
@@ -104,6 +105,7 @@ export type CharacterActivitySettings = {
   idleIntensity: IdleIntensity;
   musicReactivity: boolean;
   interactionResponses: boolean;
+  proactive: boolean;
 };
 
 export const characterActivitySettings = (
@@ -113,6 +115,7 @@ export const characterActivitySettings = (
   idleIntensity: character?.idleIntensity ?? "medium",
   musicReactivity: character?.musicReactivity ?? true,
   interactionResponses: character?.interactionResponses ?? true,
+  proactive: character?.proactive ?? true,
 });
 
 export type ChatMessage = {
