@@ -1,4 +1,5 @@
 import { REACTION_IDS, REACTION_LABELS, REACTION_PROMPT_HINT } from "./reactions";
+import type { ProactiveReplyKind } from "./proactive";
 import { DEFAULT_SYSTEM_PROMPT, apiChatCompletion, readChatImage } from "./store";
 import type {
   AppSettings,
@@ -35,6 +36,9 @@ type ChatCompletionResponse = {
       content?: string | null;
       reasoning_content?: string | null;
     };
+    delta?: {
+      content?: string | null;
+    };
   }>;
   error?: { message?: string };
 };
@@ -45,6 +49,7 @@ export type ChatRequest = {
   history: ChatMessage[];
   summary?: string;
   signal: AbortSignal;
+  onDelta?: (delta: string) => void;
 };
 
 export type SummaryRequest = {
@@ -69,16 +74,18 @@ export type GroupSummaryRequest = {
   signal: AbortSignal;
 };
 
-export type ProactiveReplyKind = "idle" | "greeting";
-
 export type ProactiveReplyArgs = {
   settings: AppSettings;
   character: Character;
   history: ChatMessage[];
-  summary?: string | null;
   kind: ProactiveReplyKind;
   signal?: AbortSignal;
 };
+
+export type ProactiveSystemTextArgs = Pick<
+  ProactiveReplyArgs,
+  "settings" | "character" | "history" | "kind"
+>;
 
 type ChatTurn = { role: "user" | "assistant"; content: string };
 
@@ -226,8 +233,7 @@ function characterSystemText(character: Character, settings: AppSettings): strin
   );
 }
 
-function realTimeSystemBlock(character: Character): string {
-  if (character.realTime === false) return "";
+function localTimeSystemBlock(): string {
   const now = new Date();
   const date = now.toLocaleDateString("ru-RU", {
     weekday: "long",
@@ -243,6 +249,10 @@ function realTimeSystemBlock(character: Character): string {
   const period =
     hour < 5 ? "ночь" : hour < 12 ? "утро" : hour < 17 ? "день" : hour < 22 ? "вечер" : "ночь";
   return `Сейчас ${date}, ${time} по локальному времени (${period}).`;
+}
+
+function realTimeSystemBlock(character: Character): string {
+  return character.realTime === false ? "" : localTimeSystemBlock();
 }
 
 function normalizedName(value: string): string {
@@ -307,13 +317,15 @@ async function fetchChatCompletion(
   settings: AppSettings,
   body: Record<string, unknown>,
   signal: AbortSignal,
+  onDelta?: (delta: string) => void,
 ): Promise<string> {
+  const stream = Boolean(onDelta);
   const response = await fetch(
     `http://127.0.0.1:${settings.port}/v1/chat/completions`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "local-model", stream: false, ...body }),
+      body: JSON.stringify({ model: "local-model", stream, ...body }),
       signal,
     },
   );
@@ -323,9 +335,42 @@ async function fetchChatCompletion(
     throw new Error(`HTTP ${response.status}: ${raw.slice(0, 300)}`);
   }
 
-  const data = (await response.json()) as ChatCompletionResponse;
-  if (data.error?.message) throw new Error(data.error.message);
-  return data.choices?.[0]?.message?.content ?? "";
+  if (!stream || !response.body) {
+    const data = (await response.json()) as ChatCompletionResponse;
+    if (data.error?.message) throw new Error(data.error.message);
+    return data.choices?.[0]?.message?.content ?? "";
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let full = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      let data: ChatCompletionResponse;
+      try {
+        data = JSON.parse(payload) as ChatCompletionResponse;
+      } catch {
+        continue;
+      }
+      if (data.error?.message) throw new Error(data.error.message);
+      const delta = data.choices?.[0]?.delta?.content ?? "";
+      if (delta) {
+        full += delta;
+        onDelta?.(delta);
+      }
+    }
+  }
+  return full;
 }
 
 async function requestViaApi(
@@ -367,11 +412,15 @@ async function postChatCompletion(
   body: Record<string, unknown>,
   signal: AbortSignal,
   keepReactions = true,
+  onDelta?: (delta: string) => void,
 ): Promise<string> {
-  const content =
-    settings.modelMode === "api"
-      ? await requestViaApi(settings, body, signal)
-      : await fetchChatCompletion(settings, body, signal);
+  let content: string;
+  if (settings.modelMode === "api") {
+    content = await requestViaApi(settings, body, signal);
+    if (onDelta && content) onDelta(content);
+  } else {
+    content = await fetchChatCompletion(settings, body, signal, onDelta);
+  }
   const text = stripReasoning(content, keepReactions);
   if (!text) throw new Error("Модель вернула пустой ответ");
   return text;
@@ -440,6 +489,7 @@ export async function requestChatReply({
   history,
   summary,
   signal,
+  onDelta,
 }: ChatRequest): Promise<string> {
   const recent = trimRecent(history);
   const snippets = keywordSnippets(history, recent.length, settings);
@@ -482,42 +532,63 @@ export async function requestChatReply({
       temperature: 0.7,
     },
     signal,
+    true,
+    onDelta,
   );
+}
+
+const PROACTIVE_COMMON_RULES = [
+  "Выведи только одну короткую реплику от лица персонажа, 1–2 предложения.",
+  "Не пиши за пользователя, не добавляй narration, описаний действий, мимики или мыслей.",
+  "Не говори, что ты ИИ или ассистент, и не объясняй произошедшее.",
+].join(" ");
+
+const PROACTIVE_KIND_HINTS: Record<ProactiveReplyKind, string> = {
+  "follow-up":
+    "Пользователь не ответил. Мягко напомни о себе или продолжи свою мысль. Не отвечай на старые реплики пользователя, не выдумывай его слова, не повторяй фразу дословно.",
+  random:
+    "Придумай случайную, но внятную реплику: чем сейчас занята, как проходит день, какая мысль пришла в голову. Не упоминай паузу, отсутствие ответа и историю беседы.",
+  greeting:
+    "Пользователь вернулся. Поприветствуй его одной короткой фразой, естественно и по-свойски, без выговора и отсылок к прошлому.",
+};
+
+export function buildProactiveSystemText({
+  settings,
+  character,
+  history,
+  kind,
+}: ProactiveSystemTextArgs): string {
+  const systemParts: string[] = [];
+  const characterText = characterSystemText(character, settings);
+  if (characterText) systemParts.push(characterText);
+  const personaBlock = personaSystemBlock(settings);
+  if (personaBlock) systemParts.push(personaBlock);
+
+  if (kind === "follow-up") {
+    const timeBlock = realTimeSystemBlock(character);
+    if (timeBlock) systemParts.push(timeBlock);
+    const lastBotMessage = [...history]
+      .reverse()
+      .find((message) => message.from === "bot" && !message.pending);
+    if (lastBotMessage) {
+      systemParts.push(`Твоё последнее сообщение: «${lastBotMessage.text.slice(0, 300)}»`);
+    }
+  } else if (kind === "random") {
+    systemParts.push(localTimeSystemBlock());
+  }
+
+  systemParts.push(PROACTIVE_KIND_HINTS[kind], PROACTIVE_COMMON_RULES, REACTION_PROMPT_HINT);
+  return systemParts.filter(Boolean).join("\n\n");
 }
 
 export async function requestProactiveReply({
   settings,
   character,
   history,
-  summary,
   kind,
   signal,
 }: ProactiveReplyArgs): Promise<string> {
-  const recent = trimRecent(history.filter((message) => !message.pending));
-  const systemParts = [
-    characterSystemText(character, settings),
-    personaSystemBlock(settings),
-    realTimeSystemBlock(character),
-  ];
-  if (summary?.trim()) {
-    systemParts.push(
-      `Краткое резюме более ранней части беседы:\n${summary.trim().slice(0, SUMMARY_MAX_CHARS)}`,
-    );
-  }
-  const contextHint =
-    kind === "greeting"
-      ? "Пользователь вернулся после отсутствия: поприветствуй его первой, естественно и по-свойски."
-      : "Прошла пауза: начни разговор сам, как будто тебе захотелось что-то сказать.";
-  systemParts.push(
-    [
-      "Пользователь ничего не написал: начни разговор сам, не дожидаясь его обращения.",
-      contextHint,
-      "Выведи только одну короткую реплику от лица персонажа, 1–2 предложения.",
-      "Не пиши за пользователя, не добавляй narration, описаний действий, мимики или мыслей.",
-      "Не говори, что ты ИИ или ассистент, и не объясняй произошедшее.",
-    ].join(" "),
-    REACTION_PROMPT_HINT,
-  );
+  const content = buildProactiveSystemText({ settings, character, history, kind });
 
   const controller = new AbortController();
   const forwardAbort = () => controller.abort();
@@ -530,10 +601,7 @@ export async function requestProactiveReply({
     return await postChatCompletion(
       settings,
       {
-        messages: [
-          { role: "system", content: systemParts.filter(Boolean).join("\n\n") },
-          ...(await historyTurns(recent, settings)),
-        ],
+        messages: [{ role: "system", content }],
         temperature: 0.8,
         max_tokens: 160,
       },

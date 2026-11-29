@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +33,17 @@ const MODEL_PID_FILE: &str = "model_process.json";
 const STT_LOG_FILE: &str = "crispasr-stt.log";
 const STT_DEBUG_FILE: &str = "speech-debug.log";
 const STT_PID_FILE: &str = "stt_process.json";
+const TTS_LOG_FILE: &str = "chatterbox-tts.log";
+const TTS_PID_FILE: &str = "tts_process.json";
+const TTS_RUNNER_RELEASE: &str = "b12774";
+const TTS_RUNNER_ARCHIVE: &str = "llama-b12774-bin-macos-arm64.tar.gz";
+const TTS_RUNNER_ARCHIVE_SIZE: u64 = 16_889_601;
+const TTS_RUNNER_ARCHIVE_SHA256: &str =
+    "70311c4751ed3221e63f47769327dd088d7400f76dcfb81c66ec843db165814d";
+const TTS_RUNNER_DIR: &str = "llama-b12774";
+const TTS_RUNNER_BINARY: &str = "llama-server";
+const MIN_TTS_RUNNER_BUILD: u64 = 12774;
+const DEFAULT_TTS_PORT: u16 = 8083;
 const IS_PRERELEASE: bool = cfg!(feature = "prerelease");
 const DEFAULT_MODEL_ID: &str = if IS_PRERELEASE {
     "Haruhi_school.vrm"
@@ -53,6 +65,8 @@ const CRISPASR_VERSION: &str = "0.8.55";
 
 static SPEECH_DOWNLOAD_ACTIVE: AtomicBool = AtomicBool::new(false);
 static SPEECH_DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
+static TTS_DOWNLOAD_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TTS_DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -264,6 +278,64 @@ fn default_stt_port() -> u16 {
     DEFAULT_STT_PORT
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum TtsSpeakMode {
+    Manual,
+    Auto,
+}
+
+impl Default for TtsSpeakMode {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TtsSettings {
+    enabled: bool,
+    speak_mode: TtsSpeakMode,
+    port: u16,
+    volume: f32,
+    reference_path: String,
+    #[serde(default)]
+    runner_path: String,
+    #[serde(default = "default_tts_model_id")]
+    model_id: String,
+    #[serde(default = "default_tts_language")]
+    language: String,
+    #[serde(default)]
+    voice: String,
+    #[serde(default = "default_true")]
+    compact_pauses: bool,
+}
+
+impl Default for TtsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            speak_mode: TtsSpeakMode::Auto,
+            port: DEFAULT_TTS_PORT,
+            volume: 1.0,
+            reference_path: String::new(),
+            runner_path: String::new(),
+            model_id: default_tts_model_id(),
+            language: default_tts_language(),
+            voice: String::new(),
+            compact_pauses: true,
+        }
+    }
+}
+
+fn default_tts_model_id() -> String {
+    "chatterbox-turbo".to_string()
+}
+
+fn default_tts_language() -> String {
+    "en".to_string()
+}
+
 fn default_system_prompt() -> String {
     DEFAULT_SYSTEM_PROMPT.to_string()
 }
@@ -394,6 +466,8 @@ struct AppSettings {
     #[serde(default)]
     speech: SpeechSettings,
     #[serde(default)]
+    tts: TtsSettings,
+    #[serde(default)]
     group: GroupSettings,
     #[serde(default)]
     persona: PersonaSettings,
@@ -450,6 +524,7 @@ impl Default for AppSettings {
             api_vision: false,
             mmproj_path: String::new(),
             speech: SpeechSettings::default(),
+            tts: TtsSettings::default(),
             group: GroupSettings::default(),
             persona: PersonaSettings::default(),
             model_mode: ModelMode::default(),
@@ -520,6 +595,84 @@ struct SpeechDownloadProgress {
     percent: u32,
     done: bool,
     cancelled: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TtsModelInfo {
+    id: String,
+    label: String,
+    language_tag: String,
+    description: String,
+    repo: String,
+    model_file: String,
+    model_size: u64,
+    model_sha256: String,
+    mmproj_file: String,
+    mmproj_size: u64,
+    mmproj_sha256: String,
+    model_path: String,
+    model_exists: bool,
+    model_valid: bool,
+    mmproj_path: String,
+    mmproj_exists: bool,
+    mmproj_valid: bool,
+    size: u64,
+    expected_size: u64,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TtsDownloadProgress {
+    model_id: String,
+    file: String,
+    loaded: u64,
+    total: u64,
+    percent: u32,
+    done: bool,
+    cancelled: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TtsRunnerInfo {
+    path: String,
+    exists: bool,
+    supported: bool,
+    version: String,
+    message: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+struct TtsPid {
+    pid: u32,
+    port: u16,
+}
+
+struct TtsProcess {
+    child: Option<Child>,
+    status: String,
+    message: String,
+}
+
+impl Default for TtsProcess {
+    fn default() -> Self {
+        Self {
+            child: None,
+            status: "idle".to_string(),
+            message: String::new(),
+        }
+    }
+}
+
+impl TtsProcess {
+    fn status(&self) -> ModelStatus {
+        ModelStatus {
+            status: self.status.clone(),
+            message: self.message.clone(),
+        }
+    }
 }
 
 impl Default for SttProcess {
@@ -1309,6 +1462,9 @@ fn sync_autostart(app: &AppHandle, enabled: bool) {
 
 #[tauri::command]
 fn write_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
+    if settings.tts.port == settings.port || settings.tts.port == settings.speech.stt_port {
+        return Err("TTS-порт должен отличаться от портов LLM и STT".to_string());
+    }
     write_json(&app, SETTINGS_FILE, &settings)?;
     #[cfg(desktop)]
     sync_autostart(&app, settings.launch_at_login);
@@ -2259,6 +2415,17 @@ fn set_stt_status(
     Ok(())
 }
 
+fn set_tts_status(
+    state: &Mutex<TtsProcess>,
+    status: &str,
+    message: String,
+) -> Result<(), String> {
+    let mut process = state.lock().map_err(|error| error.to_string())?;
+    process.status = status.to_string();
+    process.message = message;
+    Ok(())
+}
+
 fn remove_stt_pid(app: &AppHandle) {
     if let Ok(path) = json_path(app, STT_PID_FILE) {
         let _ = fs::remove_file(path);
@@ -2644,6 +2811,800 @@ fn stt_stop(app: AppHandle, state: State<'_, Mutex<SttProcess>>) -> Result<Model
     Ok(state.lock().map_err(|error| error.to_string())?.status())
 }
 
+const MAX_TTS_REFERENCE_SIZE: u64 = 25 * 1024 * 1024;
+
+struct TtsModelSpec {
+    id: &'static str,
+    label: &'static str,
+    language_tag: &'static str,
+    description: &'static str,
+    repo: &'static str,
+    model_file: &'static str,
+    model_size: u64,
+    model_sha256: &'static str,
+    mmproj_file: &'static str,
+    mmproj_size: u64,
+    mmproj_sha256: &'static str,
+}
+
+static TTS_MODEL_SPECS: [TtsModelSpec; 5] = [
+    TtsModelSpec {
+        id: "chatterbox-turbo",
+        label: "Chatterbox Turbo",
+        language_tag: "EN",
+        description: "Клонирование голоса",
+        repo: "ggml-org/chatterbox-turbo-GGUF",
+        model_file: "chatterbox-turbo-Q8_0.gguf",
+        model_size: 481_791_712,
+        model_sha256: "c3b93d3c65327ef5affbdf6c7975475782bb29bc70357c7e863e2d564cadf70f",
+        mmproj_file: "mmproj-chatterbox-turbo-F16.gguf",
+        mmproj_size: 555_371_392,
+        mmproj_sha256: "de86b2ead959ba7ffc487ac2ba278e99aed0ef3b5bd04f083352b36c9b86738f",
+    },
+    TtsModelSpec {
+        id: "kokoro-82m",
+        label: "Kokoro-82M",
+        language_tag: "EN",
+        description: "Именованные голоса",
+        repo: "ggml-org/Kokoro-82M-GGUF",
+        model_file: "Kokoro-82M-F32.gguf",
+        model_size: 61_774_240,
+        model_sha256: "be19298184f1a2577eb20e4689f1e2b315cbf474c39e113f192991fef3c85c6e",
+        mmproj_file: "mmproj-Kokoro-82M-F16.gguf",
+        mmproj_size: 208_456_512,
+        mmproj_sha256: "071d20f53b7c5d64b08a24bff5dfb77c2ea0df843a7c6c2356998a735ec6929d",
+    },
+    TtsModelSpec {
+        id: "tiny-voca",
+        label: "tiny-voca",
+        language_tag: "EN",
+        description: "Компактная модель, именованные голоса",
+        repo: "ggml-org/tiny-voca-GGUF",
+        model_file: "tiny-voca-F32.gguf",
+        model_size: 12_169_280,
+        model_sha256: "6cc38fe1a32ac312d906da6549a142de8cb6a2d0d1f10e63966a8f7c49be72cc",
+        mmproj_file: "mmproj-tiny-voca-F32.gguf",
+        mmproj_size: 13_641_888,
+        mmproj_sha256: "c70b6ba351335bb72bdd1ae42412f64490816c3accaec2a2c2990fbcfc33c48c",
+    },
+    TtsModelSpec {
+        id: "qwen3-tts-1.7b",
+        label: "Qwen3-TTS 1.7B",
+        language_tag: "EN+RU · 10 языков",
+        description: "Клонирование голоса",
+        repo: "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        model_file: "Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf",
+        model_size: 1_035_965_280,
+        model_sha256: "8d18c94acb2addd042f97da63c98be144eafa76d0d9495177eab65130cf85129",
+        mmproj_file: "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
+        mmproj_size: 446_422_912,
+        mmproj_sha256: "6fd65188839bcd6ecc91b277ad471e22a0edfada4699a0fe82f1165c18cfcce2",
+    },
+    TtsModelSpec {
+        id: "zonos3-mini",
+        label: "ZONOS3 Mini",
+        language_tag: "43 языка · EN",
+        description: "Клонирование голоса и именованные голоса",
+        repo: "ggml-org/ZONOS3-Mini-GGUF",
+        model_file: "ZONOS3-Mini-Q8_0.gguf",
+        model_size: 854_726_208,
+        model_sha256: "60568efc88e2f9231f4f5c061e246421f575986642d72ab9ae68f77d6cf76be4",
+        mmproj_file: "mmproj-ZONOS3-Mini-F32.gguf",
+        mmproj_size: 1_142_502_880,
+        mmproj_sha256: "aeeb92325b4b6927bef656390b78e1246148065f947d8b59c2663557a809414d",
+    },
+];
+
+fn tts_model_spec(model_id: &str) -> Result<&'static TtsModelSpec, String> {
+    TTS_MODEL_SPECS
+        .iter()
+        .find(|spec| spec.id == model_id)
+        .ok_or_else(|| format!("Неизвестная TTS-модель: {model_id}"))
+}
+
+fn tts_models_dir(app: &AppHandle, model_id: &str) -> Result<PathBuf, String> {
+    Ok(data_dir(app)?.join("tts_models").join(model_id))
+}
+
+fn tts_model_file_path(app: &AppHandle, spec: &TtsModelSpec) -> Result<PathBuf, String> {
+    Ok(tts_models_dir(app, spec.id)?.join(spec.model_file))
+}
+
+fn tts_mmproj_file_path(app: &AppHandle, spec: &TtsModelSpec) -> Result<PathBuf, String> {
+    Ok(tts_models_dir(app, spec.id)?.join(spec.mmproj_file))
+}
+
+fn tts_runners_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(data_dir(app)?.join("tts_runners"))
+}
+
+fn tts_runner_install_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(tts_runners_dir(app)?.join(TTS_RUNNER_DIR))
+}
+
+fn tts_runner_binary_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(tts_runner_install_dir(app)?.join(TTS_RUNNER_BINARY))
+}
+
+fn tts_runner_display_path(app: &AppHandle, settings: &AppSettings) -> Result<PathBuf, String> {
+    if !settings.tts.runner_path.trim().is_empty() {
+        Ok(PathBuf::from(&settings.tts.runner_path))
+    } else {
+        tts_runner_binary_path(app)
+    }
+}
+
+fn resolve_tts_runner(app: &AppHandle, settings: &AppSettings) -> Result<PathBuf, String> {
+    if !settings.tts.runner_path.trim().is_empty() {
+        let custom = PathBuf::from(&settings.tts.runner_path);
+        if !custom.is_file() {
+            return Err("Указанный TTS-раннер не найден".to_string());
+        }
+        return Ok(custom);
+    }
+    let bundled = tts_runner_binary_path(app)?;
+    if !bundled.is_file() {
+        return Err(
+            "Совместимый TTS-раннер не установлен. Нажмите «Скачать раннер» в настройках озвучки."
+                .to_string(),
+        );
+    }
+    Ok(bundled)
+}
+
+fn build_tts_runner_info(path: PathBuf) -> TtsRunnerInfo {
+    let exists = path.is_file();
+    let (version, build) = if exists {
+        tts_runner_version(&path)
+    } else {
+        (String::new(), None)
+    };
+    let supported = build.is_some_and(|value| value >= MIN_TTS_RUNNER_BUILD);
+    let message = if !exists {
+        "Раннер ещё не установлен".to_string()
+    } else if !supported {
+        format!(
+            "Раннер слишком старый для TTS. Нужна сборка ≥ {MIN_TTS_RUNNER_BUILD}."
+        )
+    } else {
+        "Совместимый раннер установлен".to_string()
+    };
+    TtsRunnerInfo {
+        path: path.to_string_lossy().to_string(),
+        exists,
+        supported,
+        version,
+        message,
+    }
+}
+
+fn parse_llama_build(version: &str) -> Option<u64> {
+    let start = version.find("build ")? + 6;
+    let tail = &version[start..];
+    let end = tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len());
+    tail[..end].parse::<u64>().ok()
+}
+
+fn tts_runner_version(path: &Path) -> (String, Option<u64>) {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let output = Command::new(path)
+        .arg("--version")
+        .current_dir(parent)
+        .output();
+    let version = match output {
+        Ok(output) if output.status.success() => {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if text.is_empty() {
+                String::from_utf8_lossy(&output.stderr).trim().to_string()
+            } else {
+                text
+            }
+        }
+        Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        Err(error) => format!("Не удалось проверить версию: {error}"),
+    };
+    let build = parse_llama_build(&version);
+    (version, build)
+}
+
+fn tts_health_ok(port: u16) -> bool {
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = match TcpStream::connect_timeout(&address, Duration::from_millis(500)) {
+        Ok(stream) => stream,
+        Err(_) => return false,
+    };
+    if stream.set_read_timeout(Some(Duration::from_millis(500))).is_err()
+        || stream.set_write_timeout(Some(Duration::from_millis(500))).is_err()
+    {
+        return false;
+    }
+    let request = format!(
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buffer = [0u8; 2048];
+    let read = stream.read(&mut buffer).unwrap_or(0);
+    String::from_utf8_lossy(&buffer[..read]).contains("\"status\":\"ok\"")
+}
+
+fn remove_tts_pid(app: &AppHandle) {
+    if let Ok(path) = json_path(app, TTS_PID_FILE) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn kill_tts_child(app: &AppHandle, state: &Mutex<TtsProcess>) -> Result<(), String> {
+    let mut pids = Vec::new();
+    if let Some(info) = read_json::<Option<TtsPid>>(app, TTS_PID_FILE, None)
+        .ok()
+        .flatten()
+    {
+        pids.push(info.pid);
+    }
+    {
+        let mut process = state.lock().map_err(|error| error.to_string())?;
+        if let Some(child) = process.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        process.child = None;
+        process.status = "idle".to_string();
+        process.message.clear();
+    }
+
+    pids.sort_unstable();
+    pids.dedup();
+    for pid in pids {
+        if !is_llama_process(pid) {
+            continue;
+        }
+        terminate_pid(pid, false);
+        if !wait_pid_exit(pid, Duration::from_secs(3)) {
+            terminate_pid(pid, true);
+            wait_pid_exit(pid, Duration::from_secs(1));
+        }
+    }
+
+    remove_tts_pid(app);
+    Ok(())
+}
+
+fn emit_tts_download_progress(
+    app: &AppHandle,
+    model_id: &str,
+    file: &str,
+    loaded: u64,
+    total: u64,
+    done: bool,
+    cancelled: bool,
+) {
+    let percent = if total == 0 {
+        0
+    } else {
+        ((loaded * 100) / total).min(100) as u32
+    };
+    let _ = app.emit_to(
+        "settings",
+        "tts-download-progress",
+        TtsDownloadProgress {
+            model_id: model_id.to_string(),
+            file: file.to_string(),
+            loaded,
+            total,
+            percent,
+            done,
+            cancelled,
+        },
+    );
+}
+
+#[tauri::command]
+fn tts_models_info(app: AppHandle) -> Result<Vec<TtsModelInfo>, String> {
+    TTS_MODEL_SPECS
+        .iter()
+        .map(|spec| {
+            let model_path = tts_model_file_path(&app, spec)?;
+            let mmproj_path = tts_mmproj_file_path(&app, spec)?;
+            let model_exists = model_path.is_file();
+            let mmproj_exists = mmproj_path.is_file();
+            let model_size = fs::metadata(&model_path).map(|meta| meta.len()).unwrap_or(0);
+            let mmproj_size = fs::metadata(&mmproj_path).map(|meta| meta.len()).unwrap_or(0);
+            Ok(TtsModelInfo {
+                id: spec.id.to_string(),
+                label: spec.label.to_string(),
+                language_tag: spec.language_tag.to_string(),
+                description: spec.description.to_string(),
+                repo: spec.repo.to_string(),
+                model_file: spec.model_file.to_string(),
+                model_size: spec.model_size,
+                model_sha256: spec.model_sha256.to_string(),
+                mmproj_file: spec.mmproj_file.to_string(),
+                mmproj_size: spec.mmproj_size,
+                mmproj_sha256: spec.mmproj_sha256.to_string(),
+                model_path: model_path.to_string_lossy().to_string(),
+                model_exists,
+                model_valid: model_exists && model_size == spec.model_size,
+                mmproj_path: mmproj_path.to_string_lossy().to_string(),
+                mmproj_exists,
+                mmproj_valid: mmproj_exists && mmproj_size == spec.mmproj_size,
+                size: model_size + mmproj_size,
+                expected_size: spec.model_size + spec.mmproj_size,
+            })
+        })
+        .collect()
+}
+
+async fn download_tts_file(
+    app: &AppHandle,
+    model_id: &str,
+    dir: &Path,
+    file_name: &str,
+    expected: u64,
+    sha256_hex: &str,
+    label: &str,
+    url: &str,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let final_path = dir.join(file_name);
+    let part_path = dir.join(format!("{file_name}.part"));
+
+    let client = reqwest::Client::builder()
+        .user_agent("vrmapp-chatterbox-downloader")
+        .build()
+        .map_err(|error| error.to_string())?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?
+        .error_for_status()
+        .map_err(|error| error.to_string())?;
+
+    if let Some(content_length) = response.content_length() {
+        if content_length != expected {
+            return Err(format!(
+                "HF вернул размер {} байт, ожидалось {}",
+                content_length, expected
+            ));
+        }
+    }
+
+    let mut file = fs::File::create(&part_path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut loaded = 0u64;
+    let mut last_percent = 0u32;
+    let mut stream = response.bytes_stream();
+
+    while let Some(chunk) = stream.next().await {
+        if TTS_DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+            let _ = fs::remove_file(&part_path);
+            emit_tts_download_progress(app, model_id, label, loaded, expected, true, true);
+            return Err("Загрузка отменена".to_string());
+        }
+        let chunk = chunk.map_err(|error| error.to_string())?;
+        file.write_all(&chunk).map_err(|error| error.to_string())?;
+        hasher.update(&chunk);
+        loaded += chunk.len() as u64;
+        let percent = ((loaded * 100) / expected).min(100) as u32;
+        if percent != last_percent {
+            last_percent = percent;
+            emit_tts_download_progress(app, model_id, label, loaded, expected, false, false);
+        }
+    }
+
+    file.flush().map_err(|error| error.to_string())?;
+    drop(file);
+
+    if loaded != expected {
+        let _ = fs::remove_file(&part_path);
+        return Err(format!(
+            "Неверный размер файла: {} байт, ожидалось {}",
+            loaded, expected
+        ));
+    }
+    let digest = format!("{:x}", hasher.finalize());
+    if digest != sha256_hex {
+        let _ = fs::remove_file(&part_path);
+        return Err("SHA-256 модели не совпал".to_string());
+    }
+
+    fs::rename(&part_path, &final_path).map_err(|error| error.to_string())?;
+    emit_tts_download_progress(app, model_id, label, loaded, expected, true, false);
+    Ok(final_path)
+}
+
+#[tauri::command]
+async fn download_tts_model(app: AppHandle, model_id: String) -> Result<String, String> {
+    let spec = tts_model_spec(&model_id)?;
+    let models_dir = tts_models_dir(&app, spec.id)?;
+    if TTS_DOWNLOAD_ACTIVE
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Загрузка модели уже идёт".to_string());
+    }
+    TTS_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+
+    let model_url = format!(
+        "https://huggingface.co/{}/resolve/main/{}?download=true",
+        spec.repo, spec.model_file
+    );
+    let mmproj_url = format!(
+        "https://huggingface.co/{}/resolve/main/{}?download=true",
+        spec.repo, spec.mmproj_file
+    );
+    let result: Result<String, String> = async {
+        let model_path = download_tts_file(
+            &app,
+            spec.id,
+            &models_dir,
+            spec.model_file,
+            spec.model_size,
+            spec.model_sha256,
+            "model",
+            &model_url,
+        )
+        .await?;
+        let mmproj_path = download_tts_file(
+            &app,
+            spec.id,
+            &models_dir,
+            spec.mmproj_file,
+            spec.mmproj_size,
+            spec.mmproj_sha256,
+            "mmproj",
+            &mmproj_url,
+        )
+        .await?;
+        Ok(format!(
+            "{}|{}",
+            model_path.to_string_lossy(),
+            mmproj_path.to_string_lossy()
+        ))
+    }
+    .await;
+
+    TTS_DOWNLOAD_ACTIVE.store(false, Ordering::SeqCst);
+    TTS_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+    result
+}
+
+#[tauri::command]
+fn cancel_tts_download() -> Result<(), String> {
+    if TTS_DOWNLOAD_ACTIVE.load(Ordering::SeqCst) {
+        TTS_DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_tts_model(app: AppHandle, model_id: String) -> Result<(), String> {
+    let spec = tts_model_spec(&model_id)?;
+    if TTS_DOWNLOAD_ACTIVE.load(Ordering::SeqCst) {
+        return Err("Сначала отмените загрузку модели".to_string());
+    }
+    let dir = tts_models_dir(&app, spec.id)?;
+    for file in [spec.model_file, spec.mmproj_file] {
+        for path in [dir.join(file), dir.join(format!("{file}.part"))] {
+            if path.exists() {
+                fs::remove_file(path).map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn tts_runner_info(app: AppHandle) -> Result<TtsRunnerInfo, String> {
+    let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
+    Ok(build_tts_runner_info(tts_runner_display_path(&app, &settings)?))
+}
+
+#[tauri::command]
+async fn download_tts_runner(
+    app: AppHandle,
+    state: State<'_, Mutex<TtsProcess>>,
+) -> Result<TtsRunnerInfo, String> {
+    if TTS_DOWNLOAD_ACTIVE
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Загрузка TTS уже идёт".to_string());
+    }
+    TTS_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+
+    let result: Result<TtsRunnerInfo, String> = async {
+        kill_tts_child(&app, state.inner())?;
+        let runners_dir = tts_runners_dir(&app)?;
+        let url = format!(
+            "https://github.com/ggml-org/llama.cpp/releases/download/{}/{TTS_RUNNER_ARCHIVE}",
+            TTS_RUNNER_RELEASE
+        );
+        let archive = download_tts_file(
+            &app,
+            "runner",
+            &runners_dir,
+            TTS_RUNNER_ARCHIVE,
+            TTS_RUNNER_ARCHIVE_SIZE,
+            TTS_RUNNER_ARCHIVE_SHA256,
+            "runner",
+            &url,
+        )
+        .await?;
+
+        let install_dir = tts_runner_install_dir(&app)?;
+        if install_dir.exists() {
+            fs::remove_dir_all(&install_dir).map_err(|error| error.to_string())?;
+        }
+        let output = Command::new("/usr/bin/tar")
+            .arg("-xzf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&runners_dir)
+            .arg(TTS_RUNNER_DIR)
+            .output()
+            .map_err(|error| format!("Не удалось распаковать раннер: {error}"))?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&archive);
+            return Err(format!(
+                "Не удалось распаковать раннер: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+
+        let binary = tts_runner_binary_path(&app)?;
+        if !binary.is_file() {
+            let _ = fs::remove_file(&archive);
+            return Err("В архиве не найден llama-server".to_string());
+        }
+        let mut permissions = fs::metadata(&binary)
+            .map_err(|error| error.to_string())?
+            .permissions();
+        permissions.set_mode(permissions.mode() | 0o755);
+        fs::set_permissions(&binary, permissions).map_err(|error| error.to_string())?;
+        let _ = Command::new("/usr/bin/xattr")
+            .arg("-d")
+            .arg("-r")
+            .arg("com.apple.quarantine")
+            .arg(&install_dir)
+            .output();
+
+        let info = build_tts_runner_info(binary.clone());
+        let _ = fs::remove_file(&archive);
+        if !info.supported {
+            return Err(format!(
+                "Скачанный раннер не подходит: {}",
+                info.version
+            ));
+        }
+
+        let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
+        let mut settings = settings;
+        settings.tts.runner_path = binary.to_string_lossy().to_string();
+        write_settings(app.clone(), settings)?;
+        emit_tts_download_progress(
+            &app,
+            "runner",
+            "runner",
+            TTS_RUNNER_ARCHIVE_SIZE,
+            TTS_RUNNER_ARCHIVE_SIZE,
+            true,
+            false,
+        );
+        Ok(info)
+    }
+    .await;
+
+    TTS_DOWNLOAD_ACTIVE.store(false, Ordering::SeqCst);
+    TTS_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+    result
+}
+
+#[tauri::command]
+fn delete_tts_runner(
+    app: AppHandle,
+    state: State<'_, Mutex<TtsProcess>>,
+) -> Result<TtsRunnerInfo, String> {
+    if TTS_DOWNLOAD_ACTIVE.load(Ordering::SeqCst) {
+        return Err("Сначала отмените загрузку TTS".to_string());
+    }
+    kill_tts_child(&app, state.inner())?;
+    if let Ok(dir) = tts_runners_dir(&app) {
+        for path in [
+            dir.join(TTS_RUNNER_ARCHIVE),
+            dir.join(format!("{TTS_RUNNER_ARCHIVE}.part")),
+        ] {
+            if path.exists() {
+                fs::remove_file(path).map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    let install_dir = tts_runner_install_dir(&app)?;
+    if install_dir.exists() {
+        fs::remove_dir_all(&install_dir).map_err(|error| error.to_string())?;
+    }
+    let mut settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
+    if !settings.tts.runner_path.trim().is_empty() {
+        settings.tts.runner_path = String::new();
+        write_settings(app.clone(), settings)?;
+    }
+    Ok(build_tts_runner_info(tts_runner_binary_path(&app)?))
+}
+
+#[tauri::command]
+fn tts_reference_base64(path: String) -> Result<String, String> {
+    if path.trim().is_empty() {
+        return Err("Укажите путь к аудио-референсу".to_string());
+    }
+    let path = Path::new(&path);
+    if !path.is_file() {
+        return Err("Файл аудио-референса не найден".to_string());
+    }
+    let size = fs::metadata(path).map_err(|error| error.to_string())?.len();
+    if size > MAX_TTS_REFERENCE_SIZE {
+        return Err("Аудио-референс слишком большой (максимум 25 МБ)".to_string());
+    }
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    let is_wav = bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE";
+    let is_mp3 = bytes.len() >= 3
+        && (&bytes[0..3] == b"ID3" || (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0));
+    if !is_wav && !is_mp3 {
+        return Err("Поддерживаются только аудиофайлы WAV и MP3".to_string());
+    }
+    Ok(base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        bytes,
+    ))
+}
+
+#[tauri::command]
+fn tts_status(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<ModelStatus, String> {
+    let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
+    let model_label = tts_model_spec(&settings.tts.model_id)
+        .map(|spec| spec.label)
+        .unwrap_or("TTS");
+    let mut process = state.lock().map_err(|error| error.to_string())?;
+    if let Some(child) = process.child.as_mut() {
+        if let Ok(Some(code)) = child.try_wait() {
+            process.child = None;
+            process.status = "error".to_string();
+            process.message = format!(
+                "Процесс {model_label} завершился ({code}). {}",
+                log_tail(&json_path(&app, TTS_LOG_FILE)?)
+            );
+            remove_tts_pid(&app);
+        }
+    }
+
+    let port = settings.tts.port;
+    if port == settings.port || port == settings.speech.stt_port {
+        process.status = "error".to_string();
+        process.message = "TTS-порт совпадает с портом LLM или STT".to_string();
+        remove_tts_pid(&app);
+        return Ok(process.status());
+    }
+    if process.status != "loaded" && port_open(port) {
+        if let Some(pid) = llama_listener_pid(port) {
+            process.status = "loaded".to_string();
+            process.message = format!("{model_label} уже запущен на порту {port}");
+            write_json(&app, TTS_PID_FILE, &TtsPid { pid, port }).ok();
+        }
+    } else if process.status == "loaded" && !port_open(port) {
+        process.status = "idle".to_string();
+        process.message.clear();
+        remove_tts_pid(&app);
+    }
+
+    Ok(process.status())
+}
+
+#[tauri::command]
+fn tts_start(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<ModelStatus, String> {
+    let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
+    let runner = resolve_tts_runner(&app, &settings)?;
+    let port = settings.tts.port;
+    if port == 0 {
+        return Err("Укажите корректный TTS-порт".to_string());
+    }
+    if port == settings.port || port == settings.speech.stt_port {
+        return Err("TTS-порт должен отличаться от портов LLM и STT".to_string());
+    }
+    let spec = tts_model_spec(&settings.tts.model_id)?;
+    let model_path = tts_model_file_path(&app, spec)?;
+    let mmproj_path = tts_mmproj_file_path(&app, spec)?;
+    let model_size = fs::metadata(&model_path).map(|meta| meta.len()).unwrap_or(0);
+    let mmproj_size = fs::metadata(&mmproj_path).map(|meta| meta.len()).unwrap_or(0);
+    if !model_path.is_file() || model_size != spec.model_size {
+        return Err(format!("Модель {} не скачана", spec.label));
+    }
+    if !mmproj_path.is_file() || mmproj_size != spec.mmproj_size {
+        return Err(format!("mmproj {} не скачан", spec.label));
+    }
+
+    kill_tts_child(&app, state.inner())?;
+    set_tts_status(
+        state.inner(),
+        "loading",
+        format!("Загрузка {}…", spec.label),
+    )?;
+
+    let working_dir = runner.parent().unwrap_or_else(|| Path::new("."));
+    let log_path = json_path(&app, TTS_LOG_FILE)?;
+    let stdout = fs::File::create(&log_path).map_err(|error| error.to_string())?;
+    let stderr = stdout.try_clone().map_err(|error| error.to_string())?;
+
+    let child = Command::new(&runner)
+        .current_dir(working_dir)
+        .arg("-m")
+        .arg(&model_path)
+        .arg("--mmproj")
+        .arg(&mmproj_path)
+        .arg("--host")
+        .arg("127.0.0.1")
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("-ngl")
+        .arg("99")
+        .arg("-c")
+        .arg("8196")
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(stderr))
+        .spawn()
+        .map_err(|error| {
+            let message = format!("Не удалось запустить {}: {error}", spec.label);
+            set_tts_status(state.inner(), "error", message.clone()).ok();
+            message
+        })?;
+
+    let pid = child.id();
+    {
+        let mut process = state.lock().map_err(|error| error.to_string())?;
+        process.child = Some(child);
+    }
+    write_json(&app, TTS_PID_FILE, &TtsPid { pid, port }).ok();
+
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        {
+            let mut process = state.lock().map_err(|error| error.to_string())?;
+            if let Some(child) = process.child.as_mut() {
+                if let Ok(Some(code)) = child.try_wait() {
+                    process.child = None;
+                    process.status = "error".to_string();
+                    process.message =
+                        format!("Процесс завершился ({code}). {}", log_tail(&log_path));
+                    remove_tts_pid(&app);
+                    return Ok(process.status());
+                }
+            }
+        }
+
+        if tts_health_ok(port) {
+            let mut process = state.lock().map_err(|error| error.to_string())?;
+            process.status = "loaded".to_string();
+            process.message = format!("{} загружен на порту {port}", spec.label);
+            return Ok(process.status());
+        }
+
+        if Instant::now() >= deadline {
+            let mut process = state.lock().map_err(|error| error.to_string())?;
+            process.status = "error".to_string();
+            process.message = format!("Таймаут загрузки TTS. {}", log_tail(&log_path));
+            return Ok(process.status());
+        }
+
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
+#[tauri::command]
+fn tts_stop(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<ModelStatus, String> {
+    kill_tts_child(&app, state.inner())?;
+    Ok(state.lock().map_err(|error| error.to_string())?.status())
+}
+
 #[tauri::command]
 async fn transcribe_audio(app: AppHandle, bytes: Vec<u8>, language: String) -> Result<String, String> {
     let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
@@ -2911,6 +3872,17 @@ pub fn run() {
             stt_status,
             stt_start,
             stt_stop,
+            tts_models_info,
+            download_tts_model,
+            cancel_tts_download,
+            delete_tts_model,
+            tts_runner_info,
+            download_tts_runner,
+            delete_tts_runner,
+            tts_reference_base64,
+            tts_status,
+            tts_start,
+            tts_stop,
             transcribe_audio,
             speech_debug,
             system_audio::start_system_audio,
@@ -2927,6 +3899,7 @@ pub fn run() {
         ])
         .manage(Mutex::new(ModelProcess::default()))
         .manage(Mutex::new(SttProcess::default()))
+        .manage(Mutex::new(TtsProcess::default()))
         .manage(system_audio::SystemAudioState::default())
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -2936,10 +3909,30 @@ pub fn run() {
                 kill_model_child(&app, state.inner()).ok();
                 let stt_state = app.state::<Mutex<SttProcess>>();
                 kill_stt_child(&app, stt_state.inner()).ok();
+                let tts_state = app.state::<Mutex<TtsProcess>>();
+                kill_tts_child(&app, tts_state.inner()).ok();
                 let audio = app.state::<system_audio::SystemAudioState>();
                 if let Some(stream) = audio.stream.lock().ok().and_then(|mut s| s.take()) {
                     stream.stop_capture().ok();
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_llama_build;
+
+    #[test]
+    fn parses_llama_build_from_version_string() {
+        assert_eq!(
+            parse_llama_build("version: 1.1.0-dev (build 12774, commit 171527522)"),
+            Some(12774)
+        );
+        assert_eq!(
+            parse_llama_build("version: 0.7.0-dev (build 12128, commit d7b289683)"),
+            Some(12128)
+        );
+        assert_eq!(parse_llama_build("version unknown"), None);
+    }
 }

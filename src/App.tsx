@@ -19,6 +19,8 @@ import { LocalMicRecorder, type LocalCaptureStats } from "./localSpeech";
 import { MusicDetector } from "./audioMusicDetector";
 import { onSystemAudioChunk, startSystemAudio, stopSystemAudio } from "./systemAudio";
 import { applyTheme, isTheme, listenThemeChanges } from "./theme";
+import { sanitizeSpeechText, splitIntoSentences, ttsPlayer } from "./tts";
+import { ttsModelOption, ttsRequestVoice } from "./ttsModels";
 import {
   NAVBAR_BUTTONS,
   isNavbarButtonVisible,
@@ -71,6 +73,10 @@ import {
   sttStart,
   stopModel,
   transcribeAudio,
+  ttsReferenceBase64,
+  ttsStart,
+  ttsStatus,
+  ttsStop,
   writeChatSummary,
   writeCharacterBackgrounds,
   writeCharacters,
@@ -254,6 +260,11 @@ function MainApp() {
     requestId: number;
   } | null>(null);
   const generationRequestIdRef = useRef(0);
+  const ttsReadyRef = useRef<Promise<void> | null>(null);
+  const ttsServerErrorRef = useRef<string | null>(null);
+  const ttsReferenceRef = useRef<{ path: string; value: string } | null>(null);
+  const ttsStreamRef = useRef<{ requestId: number; buffer: string } | null>(null);
+  const ttsRequestTokenRef = useRef(0);
   const llmQueueRef = useRef<Promise<void>>(Promise.resolve());
   const summaryAbortRef = useRef<AbortController | null>(null);
   const summaryBusyRef = useRef(false);
@@ -389,6 +400,7 @@ function MainApp() {
     () => () => {
       generationRef.current?.controller.abort();
       summaryAbortRef.current?.abort();
+      stopTtsPlayback();
       if (wakeTimerRef.current) clearTimeout(wakeTimerRef.current);
       if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
       if (micRestartTimerRef.current) clearTimeout(micRestartTimerRef.current);
@@ -424,6 +436,70 @@ function MainApp() {
   };
   const currentChatKey = () => chatKeyRef.current;
 
+  const stopTtsPlayback = () => {
+    ttsRequestTokenRef.current += 1;
+    ttsPlayer.stop();
+    ttsStreamRef.current = null;
+  };
+
+  const ttsAutoEnabled = () => {
+    const tts = settingsRef.current.tts;
+    return Boolean(tts?.enabled && tts.speakMode === "auto");
+  };
+
+  const ensureTtsServer = async (): Promise<void> => {
+    if (ttsServerErrorRef.current) {
+      throw new Error(ttsServerErrorRef.current);
+    }
+    if (!ttsReadyRef.current) {
+      ttsReadyRef.current = ttsStatus()
+        .then((status) => (status.status === "loaded" ? undefined : ttsStart()))
+        .then((status) => {
+          if (status?.status === "error") {
+            throw new Error(status.message || "Не удалось запустить TTS-сервер");
+          }
+        });
+    }
+    try {
+      await ttsReadyRef.current;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ttsServerErrorRef.current = message;
+      ttsReadyRef.current = null;
+      throw error;
+    }
+  };
+
+  const getTtsReference = async (path: string): Promise<string | undefined> => {
+    if (!path) return undefined;
+    const cached = ttsReferenceRef.current;
+    if (cached?.path === path) return cached.value;
+    const value = await ttsReferenceBase64(path);
+    ttsReferenceRef.current = { path, value };
+    return value;
+  };
+
+  const speakWithTts = async (text: string): Promise<void> => {
+    const token = ttsRequestTokenRef.current;
+    const tts = settingsRef.current.tts;
+    if (!tts?.enabled) return;
+    await ensureTtsServer();
+    const model = ttsModelOption(tts.modelId);
+    const language = model.languages.includes(tts.language ?? "") ? tts.language! : model.defaultLanguage;
+    const referenceBase64 = model.cloning ? await getTtsReference(tts.referencePath) : undefined;
+    if (token !== ttsRequestTokenRef.current || !settingsRef.current.tts?.enabled) return;
+    await ttsPlayer.speak(text, {
+      port: tts.port || 8083,
+      referenceBase64,
+      volume: tts.volume ?? 1,
+      language: model.languages.length > 1 ? language : undefined,
+      voice: ttsRequestVoice(model, language, Boolean(referenceBase64), tts.voice),
+      cloning: model.cloning,
+      trimTail: Boolean(tts.compactPauses && model.trimTail),
+      compactPauses: tts.compactPauses ?? true,
+    });
+  };
+
   const apiIsConfigured = (source = settingsRef.current) =>
     Boolean(source.api?.baseUrl?.trim() && source.api?.model?.trim());
 
@@ -456,7 +532,7 @@ function MainApp() {
 
   const sendBotMessage = (
     rawText: string,
-    options: { speakerId?: string; chatId?: string } = {},
+    options: { speakerId?: string; chatId?: string; skipTts?: boolean } = {},
   ): Promise<boolean> => {
     const { text, reaction } = parseReaction(rawText);
     const chatId = options.chatId ?? chatKeyRef.current;
@@ -479,6 +555,11 @@ function MainApp() {
       triggerReaction(
         reaction,
         speakerId === groupPartnerIdRef.current ? "partner" : "primary",
+      );
+    }
+    if (!grouped && !options.skipTts && ttsAutoEnabled()) {
+      void speakWithTts(rawText).catch((error) =>
+        console.error("Не удалось озвучить ответ", error),
       );
     }
     return appendChatMessage(chatId, message).then(
@@ -611,6 +692,10 @@ function MainApp() {
     const controller = new AbortController();
     const requestId = ++generationRequestIdRef.current;
     generationRef.current = { controller, requestId };
+    const streamTts = !grouped && ttsAutoEnabled();
+    if (streamTts) {
+      ttsStreamRef.current = { requestId, buffer: "" };
+    }
     setGenerating(true);
     setChatError("");
     setChatNotice("");
@@ -636,16 +721,47 @@ function MainApp() {
               history,
               summary: summary.text,
               signal: controller.signal,
+              onDelta: streamTts
+                ? (delta) => {
+                    if (controller.signal.aborted) return;
+                    if (generationRef.current?.requestId !== requestId) return;
+                    const state = ttsStreamRef.current;
+                    if (!state || state.requestId !== requestId) return;
+                    state.buffer += delta;
+                    const hasReasoningStart = /<(think|reasoning)\b/i.test(state.buffer);
+                    const hasReasoningEnd = /<\/(think|reasoning)\s*>/i.test(state.buffer);
+                    if (hasReasoningStart && !hasReasoningEnd) return;
+                    const parts = splitIntoSentences(sanitizeSpeechText(state.buffer));
+                    if (parts.length < 2) return;
+                    state.buffer = parts[parts.length - 1];
+                    for (const part of parts.slice(0, -1)) {
+                      void speakWithTts(part).catch((error) =>
+                        console.error("Не удалось озвучить фразу", error),
+                      );
+                    }
+                  }
+                : undefined,
             }),
       );
       if (controller.signal.aborted) return;
+
+      if (streamTts) {
+        const state = ttsStreamRef.current;
+        const tail = state?.requestId === requestId ? sanitizeSpeechText(state.buffer) : "";
+        ttsStreamRef.current = null;
+        if (tail) {
+          void speakWithTts(tail).catch((error) =>
+            console.error("Не удалось озвучить фразу", error),
+          );
+        }
+      }
 
       if (grouped) {
         for (const part of splitGroupReply(reply, group)) {
           sendBotMessage(part.raw, { speakerId: part.speakerId, chatId });
         }
       } else {
-        sendBotMessage(reply, { chatId });
+        sendBotMessage(reply, { chatId, skipTts: streamTts });
       }
       if (pendingIds.length) {
         await markChatMessagesRead(chatId, pendingIds).catch((error) =>
@@ -660,6 +776,9 @@ function MainApp() {
         setChatError(`Не удалось получить ответ: ${detail}`);
       }
     } finally {
+      if (ttsStreamRef.current?.requestId === requestId) {
+        ttsStreamRef.current = null;
+      }
       if (generationRef.current?.requestId === requestId) {
         generationRef.current = null;
         setGenerating(false);
@@ -716,6 +835,7 @@ function MainApp() {
 
     generationRef.current?.controller.abort();
     generationRef.current = null;
+    stopTtsPlayback();
     setGenerating(false);
     setDraft("");
     setChatError("");
@@ -969,6 +1089,7 @@ function MainApp() {
         if (characterChanged) {
           generationRef.current?.controller.abort();
           generationRef.current = null;
+          stopTtsPlayback();
           setGenerating(false);
           summaryAbortRef.current?.abort();
           setChatNotice("");
@@ -1012,6 +1133,24 @@ function MainApp() {
 
         customModelsRef.current = vrmList;
         charactersRef.current = nextCharacters;
+        const previousTts = settingsRef.current.tts;
+        const nextTts = nextSettings.tts;
+        if (JSON.stringify(previousTts) !== JSON.stringify(nextTts)) {
+          stopTtsPlayback();
+          ttsReadyRef.current = null;
+          ttsServerErrorRef.current = null;
+          ttsReferenceRef.current = null;
+          if (
+            !nextTts?.enabled ||
+            previousTts?.port !== nextTts?.port ||
+            previousTts?.modelId !== nextTts?.modelId ||
+            previousTts?.language !== nextTts?.language
+          ) {
+            await ttsStop().catch((error) =>
+              console.error("Не удалось остановить TTS-сервер", error),
+            );
+          }
+        }
         settingsRef.current = nextSettings;
 
         const nextMode = nextSettings.modelMode ?? "local";
@@ -1022,6 +1161,7 @@ function MainApp() {
         if (modeChanged) {
           generationRef.current?.controller.abort();
           generationRef.current = null;
+          stopTtsPlayback();
           setGenerating(false);
           summaryAbortRef.current?.abort();
           setChatNotice("");
@@ -1572,6 +1712,7 @@ function MainApp() {
   const resetConversationState = async (characterId: string) => {
     generationRef.current?.controller.abort();
     generationRef.current = null;
+    stopTtsPlayback();
     setGenerating(false);
     summaryAbortRef.current?.abort();
     setChatError("");
@@ -1625,6 +1766,7 @@ function MainApp() {
     setChatNotice("");
     generationRef.current?.controller.abort();
     generationRef.current = null;
+    stopTtsPlayback();
     setGenerating(false);
     const key = groupKeyFor(activeCharacterIdRef.current, id);
     chatKeyRef.current = key;
@@ -1787,6 +1929,7 @@ function MainApp() {
     finishWake();
     generationRef.current?.controller.abort();
     generationRef.current = null;
+    stopTtsPlayback();
     setGenerating(false);
     summaryAbortRef.current?.abort();
     return stopModel();
@@ -1817,6 +1960,7 @@ function MainApp() {
           setApiDisabled(true);
           generationRef.current?.controller.abort();
           generationRef.current = null;
+          stopTtsPlayback();
           setGenerating(false);
           summaryAbortRef.current?.abort();
           finishWake();
@@ -1885,6 +2029,7 @@ function MainApp() {
         setApiDisabled(true);
         generationRef.current?.controller.abort();
         generationRef.current = null;
+        stopTtsPlayback();
         setGenerating(false);
         summaryAbortRef.current?.abort();
         setModelOnly(true);

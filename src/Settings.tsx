@@ -18,6 +18,7 @@ import {
 } from "./speech";
 import { IS_PRERELEASE } from "./channel";
 import { applyTheme, isTheme, listenThemeChanges, writeTheme } from "./theme";
+import { fetchTtsVoices, referenceDurationFromBase64, ttsPlayer } from "./tts";
 import {
   startSystemAudio,
   stopSystemAudio,
@@ -42,13 +43,18 @@ import {
   apiListModels,
   base64ToArrayBuffer,
   cancelSpeechDownload,
+  cancelTtsDownload,
   characterModelIds,
   clearChat,
   dataUrlBytes,
   deleteBackground,
   deleteSpeechModel,
+  deleteTtsModel,
+  deleteTtsRunner,
   deleteVrmModel,
   downloadSpeechModel,
+  downloadTtsModel,
+  downloadTtsRunner,
   emptyCharacterBackgrounds,
   listBackgrounds,
   listGroupChats,
@@ -77,6 +83,12 @@ import {
   sttStop,
   stopModel,
   transcribeAudio,
+  ttsModelsInfo,
+  ttsReferenceBase64,
+  ttsRunnerInfo,
+  ttsStart,
+  ttsStatus,
+  ttsStop,
   validateGguf,
   validateRunner,
   writeCharacterBackgrounds,
@@ -105,7 +117,26 @@ import {
   type SpeechRuntimeInfo,
   type SpeechSettings,
   type Theme,
+  type TtsDownloadProgress,
+  type TtsModelInfo,
+  type TtsRunnerInfo,
+  type TtsSettings,
+  type TtsSpeakMode,
 } from "./store";
+import {
+  TTS_MODEL_OPTIONS,
+  ttsDownloadBadge,
+  ttsModelOption,
+  ttsOptionBadge,
+  ttsRequestVoice,
+  ttsSupportsLanguage,
+  ttsSupportsPauses,
+  ttsSupportsReference,
+  ttsSupportsVoice,
+  ttsVoiceOptions,
+  type TtsModelId,
+  type TtsStatusBadge,
+} from "./ttsModels";
 import {
   NAVBAR_BUTTONS,
   isNavbarButtonVisible,
@@ -182,6 +213,26 @@ const SPEECH_ENGINES: Array<{ value: SpeechEngine; label: string }> = [
   { value: "webSpeech", label: "Web Speech" },
   { value: "localParakeet", label: "Локальный Parakeet" },
 ];
+const LANGUAGE_LABELS: Record<string, string> = {
+  en: "English",
+  "en-us": "English (US)",
+  "en-gb": "English (UK)",
+  ru: "Русский",
+  zh: "中文",
+  de: "Deutsch",
+  it: "Italiano",
+  pt: "Português",
+  es: "Español",
+  ja: "日本語",
+  ko: "한국어",
+  fr: "Français",
+};
+
+const TTS_SPEAK_MODES: Array<{ value: TtsSpeakMode; label: string }> = [
+  { value: "auto", label: "Автоматически" },
+  { value: "manual", label: "Вручную" },
+];
+
 const SPEECH_QUANTS: Array<{ value: SpeechQuant; label: string; size: string }> = [
   { value: "q4_k", label: "Q4_K", size: "402 МБ" },
   { value: "q8_0", label: "Q8_0", size: "674 МБ" },
@@ -253,6 +304,7 @@ type SectionId =
   | "persona"
   | "group"
   | "speech"
+  | "tts"
   | "credits";
 
 const SECTIONS: Array<{ id: SectionId; label: string; description: string }> = [
@@ -296,6 +348,11 @@ const SECTIONS: Array<{ id: SectionId; label: string; description: string }> = [
     id: "speech",
     label: "Речь",
     description: "Микрофон, движки распознавания и проверка.",
+  },
+  {
+    id: "tts",
+    label: "Озвучка",
+    description: "Локальный Chatterbox Turbo и голос по образцу.",
   },
   {
     id: "credits",
@@ -440,6 +497,120 @@ function ToggleRow({
       </span>
       <SwitchTrack checked={checked} />
     </button>
+  );
+}
+
+function TtsBadgeChip({ badge }: { badge: TtsStatusBadge }) {
+  return <span className={`settings-chip is-${badge.tone}`}>{badge.label}</span>;
+}
+
+function TtsOptionBlock({
+  title,
+  badge,
+  children,
+}: {
+  title: string;
+  badge: TtsStatusBadge;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="settings-highlight">
+      <div className="settings-card-inline-head">
+        <FieldLabel>{title}</FieldLabel>
+        <TtsBadgeChip badge={badge} />
+      </div>
+      <div className="mt-2">{children}</div>
+    </div>
+  );
+}
+
+function TtsModelDropdown({
+  models,
+  selectedId,
+  download,
+  onSelect,
+}: {
+  models: TtsModelInfo[];
+  selectedId: string | undefined;
+  download: TtsDownloadProgress | null;
+  onSelect: (id: TtsModelId) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const rows = TTS_MODEL_OPTIONS.map((option) => {
+    const info = models.find((model) => model.id === option.id);
+    return {
+      option,
+      installed: Boolean(info?.modelValid && info?.mmprojValid),
+      partial: Boolean(info?.size && !(info.modelValid && info.mmprojValid)),
+      active: selectedId === option.id,
+      downloadPercent:
+        download && !download.done && download.modelId === option.id
+          ? download.percent
+          : undefined,
+    };
+  });
+  const current = rows.find((row) => row.active) ?? rows[0];
+
+  return (
+    <div className="settings-model-select" ref={rootRef}>
+      <FieldLabel>Модель озвучки</FieldLabel>
+      <button
+        type="button"
+        className={`settings-model-select-trigger${open ? " is-open" : ""}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="settings-row-name">{current.option.label}</span>
+        <span className="settings-chip">{current.option.languageTag}</span>
+        <TtsBadgeChip badge={ttsDownloadBadge(current)} />
+        <span className="settings-select-caret" aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="settings-model-select-menu" role="listbox" aria-label="Модели озвучки">
+          {rows.map((row) => (
+            <button
+              key={row.option.id}
+              type="button"
+              role="option"
+              aria-selected={row.active}
+              className={`settings-model-select-option${row.active ? " is-selected" : ""}`}
+              onClick={() => {
+                onSelect(row.option.id);
+                setOpen(false);
+              }}
+            >
+              <span className="settings-model-select-main">
+                <span className="settings-row-name">{row.option.label}</span>
+                <span className="settings-chip">{row.option.languageTag}</span>
+              </span>
+              <span className="settings-model-select-meta">
+                {row.active && <span className="settings-chip is-info">выбрана</span>}
+                <TtsBadgeChip badge={ttsDownloadBadge(row)} />
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -658,6 +829,17 @@ export default function Settings() {
   const [speechModel, setSpeechModel] = useState<SpeechModelInfo | null>(null);
   const [speechDownload, setSpeechDownload] = useState<SpeechDownloadProgress | null>(null);
   const [speechNotice, setSpeechNotice] = useState("");
+  const [ttsModels, setTtsModels] = useState<TtsModelInfo[]>([]);
+  const [ttsRunner, setTtsRunner] = useState<TtsRunnerInfo | null>(null);
+  const [ttsDownload, setTtsDownload] = useState<TtsDownloadProgress | null>(null);
+  const [ttsVoices, setTtsVoices] = useState<string[]>([]);
+  const [ttsVoicesLoading, setTtsVoicesLoading] = useState(false);
+  const [ttsState, setTtsState] = useState<ModelStatus>({ status: "idle", message: "" });
+  const [ttsBusy, setTtsBusy] = useState(false);
+  const [ttsNotice, setTtsNotice] = useState("");
+  const [ttsReferenceNotice, setTtsReferenceNotice] = useState("");
+  const [ttsTestText, setTtsTestText] = useState("Hello! This is a voice test.");
+  const [ttsTesting, setTtsTesting] = useState(false);
   const [apiModels, setApiModels] = useState<string[]>([]);
   const [apiNotice, setApiNotice] = useState("");
   const [apiBusy, setApiBusy] = useState(false);
@@ -691,6 +873,7 @@ export default function Settings() {
   const speechTestRef = useRef<Recognition | null>(null);
   const speechTestTextRef = useRef("");
   const speechTestRunRef = useRef(0);
+  const ttsTestRunRef = useRef(0);
   const localTestRecorderRef = useRef<LocalMicRecorder | null>(null);
   const personaPreviewName = settings.persona?.name?.trim() || "User";
 
@@ -726,6 +909,39 @@ export default function Settings() {
     if (model) setSpeechModel(model);
     if (status) setSttState(status);
   };
+
+  const refreshTtsState = async () => {
+    const [models, runner, status] = await Promise.all([
+      ttsModelsInfo().catch(() => null),
+      ttsRunnerInfo().catch(() => null),
+      ttsStatus().catch(() => null),
+    ]);
+    if (models) setTtsModels(models);
+    if (runner) setTtsRunner(runner);
+    if (status) setTtsState(status);
+  };
+
+  useEffect(() => {
+    const option = ttsModelOption(settings.tts.modelId);
+    if (!ttsSupportsVoice(option)) {
+      setTtsVoices([]);
+      setTtsVoicesLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setTtsVoices([]);
+    setTtsVoicesLoading(true);
+    void fetchTtsVoices(settings.tts.port || 8083)
+      .then((voices) => {
+        if (!cancelled) setTtsVoices(voices);
+      })
+      .finally(() => {
+        if (!cancelled) setTtsVoicesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.tts.modelId, settings.tts.port, ttsState.status]);
 
   useEffect(() => {
     void readSettings()
@@ -957,10 +1173,25 @@ export default function Settings() {
   }, [settings.speech.localQuant]);
 
   useEffect(() => {
+    if (section === "tts") void refreshTtsState();
+  }, [section]);
+
+  useEffect(() => {
     let unlisten: (() => void) | null = null;
     void listen<SpeechDownloadProgress>("speech-download-progress", ({ payload }) => {
       setSpeechDownload(payload);
       if (payload.done) void refreshSpeechState(payload.quant);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<TtsDownloadProgress>("tts-download-progress", ({ payload }) => {
+      setTtsDownload(payload);
+      if (payload.done) void refreshTtsState();
     }).then((fn) => {
       unlisten = fn;
     });
@@ -1012,6 +1243,8 @@ export default function Settings() {
       speechTestRef.current = null;
       localTestRecorderRef.current?.cancel();
       localTestRecorderRef.current = null;
+      ttsTestRunRef.current += 1;
+      ttsPlayer.stop();
     },
     [],
   );
@@ -1214,6 +1447,34 @@ export default function Settings() {
     );
   };
 
+  const updateTts = async (patch: Partial<TtsSettings>): Promise<void> => {
+    const previous = settings.tts;
+    const next = { ...settings, tts: { ...settings.tts, ...patch } };
+    setSettings(next);
+    try {
+      await writeSettings(next);
+    } catch (error) {
+      console.error("Не удалось сохранить настройки озвучки", error);
+    }
+    const needsRestart =
+      (patch.modelId !== undefined && patch.modelId !== previous.modelId) ||
+      (patch.language !== undefined && patch.language !== previous.language) ||
+      (patch.port !== undefined && patch.port !== previous.port) ||
+      (patch.enabled === false && previous.enabled);
+    if (!needsRestart) return;
+    ttsTestRunRef.current += 1;
+    ttsPlayer.stop();
+    setTtsTesting(false);
+    try {
+      setTtsState(await ttsStop());
+    } catch (error) {
+      setTtsState({
+        status: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
   const updateGroup = (patch: Partial<GroupSettings>): Promise<void> => {
     const next = {
       ...settings,
@@ -1358,6 +1619,194 @@ export default function Settings() {
     await updateSpeech({ localQuant: quant });
     if (sttState.status !== "idle") await stopStt();
     setSpeechNotice("Версия модели изменена. Сервер перезапустится при следующем включении микрофона.");
+  };
+
+  const downloadTts = async (modelId: string) => {
+    setTtsNotice("");
+    setTtsDownload(null);
+    try {
+      await downloadTtsModel(modelId);
+      await refreshTtsState();
+      setTtsNotice(`${ttsModelOption(modelId).label} установлен.`);
+    } catch (error) {
+      setTtsNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTtsDownload(null);
+    }
+  };
+
+  const removeTts = async (modelId: string) => {
+    setTtsNotice("");
+    try {
+      ttsTestRunRef.current += 1;
+      ttsPlayer.stop();
+      await stopTts();
+      await deleteTtsModel(modelId);
+      await refreshTtsState();
+      setTtsNotice(`Модель ${ttsModelOption(modelId).label} удалена.`);
+    } catch (error) {
+      setTtsNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const selectTtsModel = async (modelId: string) => {
+    if (modelId === settings.tts.modelId) return;
+    const option = ttsModelOption(modelId);
+    await updateTts({
+      modelId: option.id,
+      language: option.defaultLanguage,
+      voice: "",
+      referencePath: option.cloning ? settings.tts.referencePath : "",
+    });
+    setTtsReferenceNotice("");
+    setTtsNotice(`Выбрана модель ${option.label}.`);
+  };
+
+  const installTtsRunner = async () => {
+    setTtsNotice("");
+    setTtsDownload(null);
+    try {
+      const info = await downloadTtsRunner();
+      setSettings(await readSettings());
+      await refreshTtsState();
+      setTtsNotice(`TTS-раннер установлен: ${info.version}`);
+    } catch (error) {
+      setTtsNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTtsDownload(null);
+    }
+  };
+
+  const removeTtsRunner = async () => {
+    setTtsNotice("");
+    try {
+      ttsTestRunRef.current += 1;
+      ttsPlayer.stop();
+      await stopTts();
+      await deleteTtsRunner();
+      setSettings(await readSettings());
+      await refreshTtsState();
+      setTtsNotice("TTS-раннер удалён.");
+    } catch (error) {
+      setTtsNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const selectTtsRunner = async () => {
+    try {
+      const selected = await open({ multiple: false, title: "Выбрать llama-server" });
+      if (typeof selected === "string") {
+        await updateTts({ runnerPath: selected });
+        await refreshTtsState();
+      }
+    } catch (error) {
+      setTtsNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const selectTtsReference = async () => {
+    try {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: "Reference audio", extensions: ["wav", "mp3"] }],
+      });
+      if (typeof selected !== "string") return;
+      const base64 = await ttsReferenceBase64(selected);
+      await updateTts({ referencePath: selected });
+      const duration = await referenceDurationFromBase64(base64, selected);
+      setTtsReferenceNotice(
+        duration !== null && duration > 10.5
+          ? `Референс ${duration.toFixed(1)} с — для Chatterbox Turbo лучше 5–10 с. Более длинный фрагмент работает, но не даёт лучшего голоса; возьмите чистый отрывок 5–10 с.`
+          : "",
+      );
+    } catch (error) {
+      setTtsNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const startTts = async () => {
+    setTtsBusy(true);
+    try {
+      setTtsState(await ttsStart());
+    } catch (error) {
+      setTtsState({
+        status: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setTtsBusy(false);
+    }
+  };
+
+  const stopTts = async () => {
+    setTtsBusy(true);
+    try {
+      setTtsState(await ttsStop());
+    } catch (error) {
+      setTtsState({
+        status: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setTtsBusy(false);
+    }
+  };
+
+  const stopTtsTest = () => {
+    ttsTestRunRef.current += 1;
+    ttsPlayer.stop();
+    setTtsTesting(false);
+  };
+
+  const testTts = async () => {
+    const text = ttsTestText.trim();
+    if (!text) return;
+    const run = ++ttsTestRunRef.current;
+    ttsPlayer.stop();
+    setTtsNotice("");
+    setTtsTesting(true);
+    try {
+      let status = await ttsStatus();
+      if (status.status !== "loaded") status = await ttsStart();
+      if (status.status === "error") {
+        throw new Error(status.message || "Не удалось запустить TTS-сервер");
+      }
+      if (run !== ttsTestRunRef.current) return;
+      setTtsState(status);
+      const model = ttsModelOption(settings.tts.modelId);
+      const language = model.languages.includes(settings.tts.language ?? "")
+        ? settings.tts.language!
+        : model.defaultLanguage;
+      const referenceBase64 =
+        model.cloning && settings.tts.referencePath
+          ? await ttsReferenceBase64(settings.tts.referencePath)
+          : undefined;
+      if (run !== ttsTestRunRef.current) return;
+      await ttsPlayer.speak(text, {
+        port: settings.tts.port || 8083,
+        referenceBase64,
+        volume: settings.tts.volume ?? 1,
+        language: model.languages.length > 1 ? language : undefined,
+        voice: ttsRequestVoice(
+          model,
+          language,
+          Boolean(referenceBase64),
+          settings.tts.voice,
+        ),
+        cloning: model.cloning,
+        trimTail: Boolean(settings.tts.compactPauses && model.trimTail),
+        compactPauses: settings.tts.compactPauses ?? true,
+      });
+    } catch (error) {
+      if (run === ttsTestRunRef.current) {
+        setTtsNotice(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      if (run === ttsTestRunRef.current) {
+        setTtsTesting(false);
+        void refreshTtsState();
+      }
+    }
   };
 
   const updateCharacter = (patch: Partial<Character>) => {
@@ -2310,9 +2759,14 @@ export default function Settings() {
                   min={1}
                   max={65535}
                   value={settings.port}
-                  onChange={(event) =>
-                    updateSettings({ port: Number(event.target.value) || 8081 })
-                  }
+                  onChange={(event) => {
+                    const port = clamp(Number(event.target.value) || 8081, 1, 65535);
+                    if (port === settings.tts.port || port === settings.speech.sttPort) {
+                      setModelNotice("Порт LLM должен отличаться от портов TTS и STT.");
+                      return;
+                    }
+                    updateSettings({ port });
+                  }}
                   className="settings-input"
                 />
 
@@ -3504,11 +3958,14 @@ export default function Settings() {
                       min={1024}
                       max={65535}
                       value={settings.speech.sttPort}
-                      onChange={(event) =>
-                        void updateSpeech({
-                          sttPort: clamp(Number(event.target.value) || 8082, 1024, 65535),
-                        })
-                      }
+                      onChange={(event) => {
+                        const port = clamp(Number(event.target.value) || 8082, 1024, 65535);
+                        if (port === settings.port || port === settings.tts.port) {
+                          setSpeechNotice("Порт STT должен отличаться от портов LLM и TTS.");
+                          return;
+                        }
+                        void updateSpeech({ sttPort: port });
+                      }}
                       className="settings-input is-narrow"
                     />
                   </label>
@@ -3565,6 +4022,440 @@ export default function Settings() {
             </div>
           )}
 
+          {section === "tts" && (
+            <div className="settings-stack">
+              <Card
+                title="Озвучка ответов"
+                description="Локальный TTS на отдельном llama-server; модели выбираются ниже."
+              >
+                <ToggleRow
+                  label="Озвучка ответов"
+                  description="Озвучивать ответы персонажа после локальной модели"
+                  checked={settings.tts.enabled}
+                  onChange={(value) => void updateTts({ enabled: value })}
+                />
+
+                <div className="settings-divider" />
+
+                <FieldLabel>Режим</FieldLabel>
+                <div className="settings-segmented" role="group">
+                  {TTS_SPEAK_MODES.map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      aria-pressed={settings.tts.speakMode === item.value}
+                      onClick={() => void updateTts({ speakMode: item.value })}
+                      className={`settings-segment${
+                        settings.tts.speakMode === item.value ? " is-active" : ""
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <Helper className="mt-2">
+                  Авто — говорить предложения по мере получения ответа. Вручную — только через
+                  проверку голоса ниже.
+                </Helper>
+
+                <div className="settings-divider" />
+
+                <label className="settings-inline-field">
+                  <span className="settings-label">Громкость</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={settings.tts.volume ?? 1}
+                    onChange={(event) =>
+                      void updateTts({ volume: clamp(Number(event.target.value), 0, 1) })
+                    }
+                    className="settings-input"
+                  />
+                </label>
+              </Card>
+
+              <Card
+                title="Модель"
+                className="is-model-select"
+                description="Файлы скачиваются с Hugging Face. Размер указан вместе с mmproj."
+              >
+                {(() => {
+                  const selected = ttsModelOption(settings.tts.modelId);
+                  const info = ttsModels.find((model) => model.id === selected.id);
+                  const installed = Boolean(info?.modelValid && info?.mmprojValid);
+                  const downloading =
+                    !!ttsDownload && !ttsDownload.done && ttsDownload.modelId === selected.id;
+                  const busy = !!ttsDownload && !ttsDownload.done;
+                  return (
+                    <>
+                      <TtsModelDropdown
+                        models={ttsModels}
+                        selectedId={settings.tts.modelId}
+                        download={ttsDownload}
+                        onSelect={(id) => void selectTtsModel(id)}
+                      />
+                      <Helper className="mt-2">
+                        {selected.hint} · {Math.round((info?.expectedSize ?? 0) / 1024 / 1024)} МБ
+                        {info?.size && !installed
+                          ? ` · файлы повреждены (${Math.round(info.size / 1024 / 1024)} МБ)`
+                          : ""}
+                      </Helper>
+                      {downloading && (
+                        <div className="mt-3">
+                          <div className="settings-progress">
+                            <div
+                              className="settings-progress-fill"
+                              style={{ width: `${ttsDownload.percent}%` }}
+                            />
+                          </div>
+                          <Helper className="mt-1">
+                            {ttsDownload.file}: {ttsDownload.percent}% ·{" "}
+                            {Math.round(ttsDownload.loaded / 1024 / 1024)} /{" "}
+                            {Math.round(ttsDownload.total / 1024 / 1024)} МБ
+                          </Helper>
+                        </div>
+                      )}
+                      <div className="settings-actions mt-3">
+                        {!installed && (
+                          <Button
+                            variant="primary"
+                            disabled={busy}
+                            onClick={() => void downloadTts(selected.id)}
+                          >
+                            Скачать
+                          </Button>
+                        )}
+                        {installed && (
+                          <Button
+                            variant="danger"
+                            disabled={busy}
+                            onClick={() => void removeTts(selected.id)}
+                          >
+                            Удалить
+                          </Button>
+                        )}
+                        {downloading && (
+                          <Button variant="ghost" onClick={() => void cancelTtsDownload()}>
+                            Отменить
+                          </Button>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+              </Card>
+
+              <Card
+                title="Сервер для озвучки"
+                description="Отдельный llama-server для TTS, не зависит от раннера LLM."
+              >
+                <Helper>
+                  {ttsRunner?.exists
+                    ? `${ttsRunner.message}${ttsRunner.version ? ` · ${ttsRunner.version}` : ""}`
+                    : "Скачайте совместимый раннер (llama.cpp b12774) или выберите свой."}
+                </Helper>
+                {settings.tts.runnerPath && (
+                  <div className="settings-highlight mt-3">{settings.tts.runnerPath}</div>
+                )}
+                {ttsDownload && !ttsDownload.done && ttsDownload.modelId === "runner" && (
+                  <div className="mt-3">
+                    <div className="settings-progress">
+                      <div
+                        className="settings-progress-fill"
+                        style={{ width: `${ttsDownload.percent}%` }}
+                      />
+                    </div>
+                    <Helper className="mt-1">
+                      {ttsDownload.file}: {ttsDownload.percent}%
+                    </Helper>
+                  </div>
+                )}
+                <div className="settings-actions mt-3">
+                  <Button
+                    variant="primary"
+                    disabled={!!ttsDownload && !ttsDownload.done}
+                    onClick={() => void installTtsRunner()}
+                  >
+                    Скачать раннер
+                  </Button>
+                  <Button onClick={() => void selectTtsRunner()}>Выбрать…</Button>
+                  {settings.tts.runnerPath && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        void updateTts({ runnerPath: "" });
+                        void refreshTtsState();
+                      }}
+                    >
+                      По умолчанию
+                    </Button>
+                  )}
+                  {ttsRunner?.exists && (
+                    <Button variant="danger" onClick={() => void removeTtsRunner()}>
+                      Удалить
+                    </Button>
+                  )}
+                  {ttsDownload && !ttsDownload.done && ttsDownload.modelId === "runner" && (
+                    <Button variant="ghost" onClick={() => void cancelTtsDownload()}>
+                      Отменить
+                    </Button>
+                  )}
+                </div>
+                {ttsRunner?.exists && !ttsRunner.supported && (
+                  <Notice>
+                    Выбранный раннер старше сборки b12774 и может не загрузить TTS-модели.
+                  </Notice>
+                )}
+              </Card>
+
+              <Card
+                title="Параметры выбранной модели"
+                description="Доступность опций зависит от выбранной модели."
+              >
+                <div className="settings-stack">
+                  {(() => {
+                    const selected = ttsModelOption(settings.tts.modelId);
+                    const selectedInfo = ttsModels.find((model) => model.id === selected.id);
+                    const installed = Boolean(selectedInfo?.modelValid && selectedInfo?.mmprojValid);
+                    const supportsLanguage = ttsSupportsLanguage(selected);
+                    const supportsVoice = ttsSupportsVoice(selected);
+                    const supportsReference = ttsSupportsReference(selected);
+                    const supportsPauses = ttsSupportsPauses(selected);
+                    const language = selected.languages.includes(settings.tts.language ?? "")
+                      ? settings.tts.language!
+                      : selected.defaultLanguage;
+                    const persistedVoice = settings.tts.voice?.trim() ?? "";
+                    const voiceOptions = ttsVoiceOptions(selected, ttsVoices);
+                    const allVoiceOptions =
+                      persistedVoice && !voiceOptions.includes(persistedVoice)
+                        ? [...voiceOptions, persistedVoice]
+                        : voiceOptions;
+                    const voice = allVoiceOptions.includes(persistedVoice) ? persistedVoice : "";
+                    const hasReference = Boolean(settings.tts.referencePath);
+                    return (
+                      <>
+                        <TtsOptionBlock
+                          title="Язык"
+                          badge={ttsOptionBadge({ supported: supportsLanguage, installed })}
+                        >
+                          {supportsLanguage ? (
+                            <>
+                              <select
+                                value={language}
+                                disabled={!installed}
+                                onChange={(event) => void updateTts({ language: event.target.value })}
+                                className="settings-select"
+                              >
+                                {selected.languages.map((value) => (
+                                  <option key={value} value={value}>
+                                    {LANGUAGE_LABELS[value] ?? value}
+                                  </option>
+                                ))}
+                              </select>
+                              {!installed && (
+                                <Helper tone="warning" className="mt-1">
+                                  Скачайте модель, чтобы выбрать язык.
+                                </Helper>
+                              )}
+                            </>
+                          ) : (
+                            <Helper>Модель говорит только по-английски — выбор языка не нужен.</Helper>
+                          )}
+                        </TtsOptionBlock>
+
+                        <TtsOptionBlock
+                          title="Голос"
+                          badge={ttsOptionBadge({
+                            supported: supportsVoice,
+                            installed,
+                            note: hasReference && supportsVoice ? "игнорируется при референсе" : undefined,
+                          })}
+                        >
+                          {supportsVoice ? (
+                            <>
+                              <select
+                                value={voice}
+                                disabled={!installed || hasReference}
+                                onChange={(event) => void updateTts({ voice: event.target.value })}
+                                className="settings-select"
+                              >
+                                <option value="">
+                                  По умолчанию{selected.voice ? ` (${selected.voice})` : ""}
+                                </option>
+                                {allVoiceOptions.map((value) => (
+                                  <option key={value} value={value}>
+                                    {value}
+                                  </option>
+                                ))}
+                              </select>
+                              {hasReference && (
+                                <Helper tone="warning" className="mt-1">
+                                  При референсе встроенный голос не отправляется: модель копирует
+                                  голос из файла.
+                                </Helper>
+                              )}
+                              {!hasReference && ttsVoicesLoading && (
+                                <Helper className="mt-1">
+                                  Загружаю список голосов с TTS-сервера…
+                                </Helper>
+                              )}
+                              {!hasReference &&
+                                !ttsVoicesLoading &&
+                                ttsVoices.length === 0 &&
+                                selected.dynamicVoices && (
+                                  <Helper tone="warning" className="mt-1">
+                                    Сервер не вернул список голосов — доступен голос по умолчанию.
+                                  </Helper>
+                                )}
+                              {!installed && (
+                                <Helper tone="warning" className="mt-1">
+                                  Скачайте модель, чтобы выбрать голос.
+                                </Helper>
+                              )}
+                            </>
+                          ) : (
+                            <Helper>
+                              У модели нет встроенных голосов: используется референс или голос по
+                              умолчанию.
+                            </Helper>
+                          )}
+                        </TtsOptionBlock>
+
+                        <TtsOptionBlock
+                          title="Референс голоса"
+                          badge={ttsOptionBadge({ supported: supportsReference, installed })}
+                        >
+                          <Helper>
+                            {supportsReference
+                              ? "Без образца используется голос модели по умолчанию. Возьмите чистый фрагмент 5–10 с: один голос, без музыки, шума и длинных пауз."
+                              : "Модель не поддерживает клонирование: используется встроенный голос."}
+                          </Helper>
+                          <div className="settings-actions mt-3">
+                            <Button
+                              variant="primary"
+                              disabled={!supportsReference || !installed}
+                              onClick={() => void selectTtsReference()}
+                            >
+                              Выбрать файл…
+                            </Button>
+                            {settings.tts.referencePath && (
+                              <Button
+                                variant="ghost"
+                                onClick={() => {
+                                  setTtsReferenceNotice("");
+                                  void updateTts({ referencePath: "" });
+                                }}
+                              >
+                                Очистить
+                              </Button>
+                            )}
+                          </div>
+                          {ttsReferenceNotice && <Notice>{ttsReferenceNotice}</Notice>}
+                          {settings.tts.referencePath && (
+                            <div className="settings-highlight is-result mt-3">
+                              {settings.tts.referencePath}
+                            </div>
+                          )}
+                        </TtsOptionBlock>
+
+                        <TtsOptionBlock
+                          title="Сглаживание пауз"
+                          badge={ttsOptionBadge({ supported: supportsPauses, installed })}
+                        >
+                          {supportsPauses ? (
+                            <>
+                              <ToggleRow
+                                label="Сглаживать паузы"
+                                description="Убирать тихий хвост Chatterbox и подтягивать следующий запрос, пока играет текущий ответ"
+                                checked={settings.tts.compactPauses ?? true}
+                                onChange={(value) => void updateTts({ compactPauses: value })}
+                              />
+                              <Helper className="mt-2">
+                                У Chatterbox Turbo нет серверного параметра пауз: после каждого
+                                фрагмента он добавляет тишину и заново загружает текст. Здесь можно
+                                только сгладить это на стороне приложения.
+                              </Helper>
+                            </>
+                          ) : (
+                            <Helper>
+                              У этой модели нет лишней тишины между фрагментами — настройка не
+                              нужна.
+                            </Helper>
+                          )}
+                        </TtsOptionBlock>
+                      </>
+                    );
+                  })()}
+                </div>
+              </Card>
+
+              <Card title="Локальный TTS-сервер" description="Запускается при первой озвучке.">
+                <div className="settings-card-inline-head">
+                  <Helper>
+                    {ttsState.message || "Сервер запускается автоматически при первом ответе."}
+                  </Helper>
+                  <StatusChip
+                    tone={
+                      ttsState.status === "loaded"
+                        ? "success"
+                        : ttsState.status === "error"
+                          ? "error"
+                          : "neutral"
+                    }
+                  >
+                    {ttsState.status}
+                  </StatusChip>
+                </div>
+                <label className="settings-inline-field">
+                  <span className="settings-label">Порт</span>
+                  <input
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    value={settings.tts.port || 8083}
+                    onChange={(event) => {
+                      const port = clamp(Number(event.target.value) || 8083, 1024, 65535);
+                      if (port === settings.port || port === settings.speech.sttPort) {
+                        setTtsNotice("Порт TTS должен отличаться от портов LLM и STT.");
+                        return;
+                      }
+                      void updateTts({ port });
+                    }}
+                    className="settings-input is-narrow"
+                  />
+                </label>
+                <div className="settings-actions mt-3">
+                  <Button variant="primary" disabled={ttsBusy} onClick={() => void startTts()}>
+                    Запустить
+                  </Button>
+                  <Button disabled={ttsBusy} onClick={() => void stopTts()}>
+                    Остановить
+                  </Button>
+                </div>
+              </Card>
+
+              <Card title="Проверка голоса" description="Тест не отправляет текст в чат.">
+                <input
+                  value={ttsTestText}
+                  onChange={(event) => setTtsTestText(event.target.value)}
+                  className="settings-input"
+                  placeholder="Hello! This is a voice test."
+                />
+                <div className="settings-actions mt-3">
+                  <Button
+                    variant="primary"
+                    onClick={ttsTesting ? stopTtsTest : () => void testTts()}
+                  >
+                    {ttsTesting ? "Остановить" : "Проверить"}
+                  </Button>
+                </div>
+                {ttsNotice && <Notice>{ttsNotice}</Notice>}
+              </Card>
+            </div>
+          )}
+
           {section === "credits" && (
             <div className="settings-stack">
               <Card title="Благодарности" description="Проекты и лицензии.">
@@ -3580,6 +4471,7 @@ export default function Settings() {
                     проекта.
                   </p>
                   <p>Модель parakeet-redux-GGUF: cstr, CC BY 4.0.</p>
+                  <p>Локальная озвучка: Chatterbox Turbo GGUF (MIT), ggml-org.</p>
                 </div>
               </Card>
             </div>

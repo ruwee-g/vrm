@@ -524,6 +524,10 @@
   box-shadow: 0 0 0 3px var(--set-accent-soft);
 }
 
+.settings-card.is-model-select {
+  overflow: visible;
+}
+
 .settings-card-head {
   display: flex;
   align-items: flex-start;
@@ -1067,6 +1071,103 @@
 .settings-chip.is-warning {
   background: var(--set-warning-soft);
   color: var(--set-warning-text);
+}
+
+.settings-chip.is-info {
+  background: var(--set-accent-soft);
+  color: var(--set-accent);
+}
+
+.settings-chip.is-muted {
+  background: var(--set-control-fill-soft);
+  color: var(--set-muted);
+}
+
+.settings-model-select {
+  position: relative;
+}
+
+.settings-model-select-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  margin-top: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--set-border-strong);
+  border-radius: 8px;
+  background: var(--set-surface);
+  color: var(--set-text);
+  font-size: 12px;
+  text-align: left;
+  transition:
+    border-color 160ms var(--set-ease),
+    background-color 160ms var(--set-ease);
+}
+
+.settings-model-select-trigger:hover,
+.settings-model-select-trigger.is-open {
+  border-color: var(--set-accent);
+}
+
+.settings-select-caret {
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--set-muted);
+  border-bottom: 1.5px solid var(--set-muted);
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+
+.settings-model-select-trigger.is-open .settings-select-caret {
+  transform: rotate(225deg) translate(-1px, -1px);
+}
+
+.settings-model-select-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 268px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--set-border-strong);
+  border-radius: 10px;
+  background: var(--set-surface);
+  box-shadow: var(--set-modal-shadow);
+}
+
+.settings-model-select-option {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--set-text);
+  text-align: left;
+  transition: background-color 160ms var(--set-ease);
+}
+
+.settings-model-select-option:hover {
+  background: var(--set-control-fill-soft);
+}
+
+.settings-model-select-option.is-selected {
+  background: var(--set-accent-soft);
+}
+
+.settings-model-select-main,
+.settings-model-select-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
 }
 
 .settings-media-grid {

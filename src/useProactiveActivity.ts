@@ -5,21 +5,21 @@ import {
   isPermissionGranted,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import {
-  requestProactiveReply,
-  type ProactiveReplyKind,
-} from "./llm";
+import { requestProactiveReply } from "./llm";
 import {
   GREETING_AWAY_MS,
   TICK_MS,
   loadLastProactiveAt,
+  loadLastProactiveKind,
   saveLastProactiveAt,
-  shouldFireIdle,
+  saveLastProactiveKind,
+  shouldFireRandom,
+  shouldFollowUp,
   shouldGreetOnFocus,
   type ProactiveGates,
+  type ProactiveReplyKind,
 } from "./proactive";
 import { parseReaction } from "./reactions";
-import { readChatSummary } from "./store";
 import type { AppSettings, Character, ChatMessage } from "./store";
 
 export type ProactiveGeneration = { controller: AbortController; requestId: number };
@@ -49,6 +49,9 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
   const lastInteractionAtRef = useRef(Date.now());
   const lastProactiveAtRef = useRef(
     loadLastProactiveAt(args.activeCharacterIdRef.current),
+  );
+  const lastProactiveKindRef = useRef<ProactiveReplyKind | null>(
+    loadLastProactiveKind(args.activeCharacterIdRef.current),
   );
   const cooldownCharacterIdRef = useRef(args.activeCharacterIdRef.current);
   const awaySinceRef = useRef<number | null>(null);
@@ -80,6 +83,7 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
       if (cooldownCharacterIdRef.current === characterId) return;
       cooldownCharacterIdRef.current = characterId;
       lastProactiveAtRef.current = loadLastProactiveAt(characterId);
+      lastProactiveKindRef.current = loadLastProactiveKind(characterId);
     };
 
     const refreshContext = (current: UseProactiveActivityArgs) => {
@@ -100,6 +104,17 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
       const character = current.charactersRef.current.find(
         (item) => item.id === characterId,
       );
+      let lastBotMessageAt: number | null = null;
+      let lastUserMessageAt: number | null = null;
+      for (const message of current.messagesRef.current) {
+        if (message.pending || !Number.isFinite(message.createdAt)) continue;
+        const createdAt = message.createdAt as number;
+        if (message.from === "bot") {
+          lastBotMessageAt = Math.max(lastBotMessageAt ?? 0, createdAt);
+        } else {
+          lastUserMessageAt = Math.max(lastUserMessageAt ?? 0, createdAt);
+        }
+      }
       return {
         now,
         enabled: character?.proactive ?? true,
@@ -113,6 +128,9 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
           current.groupPartnerIdRef.current !== null,
         lastInteractionAt: lastInteractionAtRef.current,
         lastProactiveAt: lastProactiveAtRef.current,
+        lastBotMessageAt,
+        lastUserMessageAt,
+        lastProactiveKind: lastProactiveKindRef.current,
       };
     };
 
@@ -166,10 +184,7 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
       current.setGenerating(true);
 
       try {
-        const [history, summary] = await Promise.all([
-          current.readLocalChat(chatId),
-          readChatSummary(chatId).catch(() => null),
-        ]);
+        const history = await current.readLocalChat(chatId);
         if (controller.signal.aborted) return;
 
         const reply = await current.enqueueLlm(() =>
@@ -177,7 +192,6 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
             settings: current.settingsRef.current,
             character,
             history,
-            summary: summary?.text ?? null,
             kind,
             signal: controller.signal,
           }),
@@ -200,6 +214,8 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
         const sentAt = Date.now();
         saveLastProactiveAt(characterId, sentAt);
         lastProactiveAtRef.current = sentAt;
+        lastProactiveKindRef.current = kind;
+        saveLastProactiveKind(characterId, kind);
 
         if (!(await isWindowFocused()) && (await isPermissionGranted().catch(() => false))) {
           try {
@@ -271,9 +287,15 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
             awaySinceRef.current = now;
           }
           if (argsRef.current.generationRef.current) return;
-          if (shouldFireIdle(buildGates(now))) {
+          const gates = buildGates(now);
+          const kind = shouldFollowUp(gates)
+            ? "follow-up"
+            : shouldFireRandom(gates)
+              ? "random"
+              : null;
+          if (kind) {
             lastProactiveAtRef.current = now;
-            void startGeneration("idle");
+            void startGeneration(kind);
           }
         } catch (error) {
           console.error("Ошибка планировщика проактивности", error);

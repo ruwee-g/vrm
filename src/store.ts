@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_PRERELEASE } from "./channel";
 import type { NavbarButtonId } from "./navbarButtons";
+import type { TtsModelId } from "./ttsModels";
 
 export type KvCache = "f16" | "q8_0";
 export type Reasoning = "off" | "low" | "medium" | "high";
@@ -47,6 +48,74 @@ export type SpeechSettings = {
   sttPort: number;
 };
 
+export type TtsSpeakMode = "manual" | "auto";
+
+export type TtsSettings = {
+  enabled: boolean;
+  speakMode: TtsSpeakMode;
+  port: number;
+  volume: number;
+  referencePath: string;
+  runnerPath?: string;
+  modelId?: TtsModelId;
+  language?: string;
+  voice?: string;
+  compactPauses?: boolean;
+};
+
+export type TtsModelInfo = {
+  id: TtsModelId;
+  label: string;
+  languageTag: string;
+  description: string;
+  repo: string;
+  modelFile: string;
+  modelSize: number;
+  modelSha256: string;
+  mmprojFile: string;
+  mmprojSize: number;
+  mmprojSha256: string;
+  modelPath: string;
+  modelExists: boolean;
+  modelValid: boolean;
+  mmprojPath: string;
+  mmprojExists: boolean;
+  mmprojValid: boolean;
+  size: number;
+  expectedSize: number;
+};
+
+export type TtsDownloadProgress = {
+  modelId: string;
+  file: string;
+  loaded: number;
+  total: number;
+  percent: number;
+  done: boolean;
+  cancelled: boolean;
+};
+
+export type TtsRunnerInfo = {
+  path: string;
+  exists: boolean;
+  supported: boolean;
+  version: string;
+  message: string;
+};
+
+export const DEFAULT_TTS_SETTINGS: TtsSettings = {
+  enabled: false,
+  speakMode: "auto",
+  port: 8083,
+  volume: 1,
+  referencePath: "",
+  runnerPath: "",
+  modelId: "chatterbox-turbo",
+  language: "en",
+  voice: "",
+  compactPauses: true,
+};
+
 export type AppSettings = {
   ggufPath: string;
   contextSize: number;
@@ -72,6 +141,7 @@ export type AppSettings = {
   apiVision: boolean;
   mmprojPath: string;
   speech: SpeechSettings;
+  tts: TtsSettings;
   group: GroupSettings;
   persona: PersonaSettings;
   modelMode: ModelMode;
@@ -296,6 +366,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   apiVision: false,
   mmprojPath: "",
   speech: DEFAULT_SPEECH_SETTINGS,
+  tts: DEFAULT_TTS_SETTINGS,
   group: DEFAULT_GROUP_SETTINGS,
   persona: DEFAULT_PERSONA_SETTINGS,
   modelMode: "local",
@@ -473,6 +544,50 @@ export async function transcribeAudio(bytes: Uint8Array, language: string): Prom
 
 export async function speechDebug(message: string): Promise<void> {
   await invoke("speech_debug", { message });
+}
+
+export async function ttsModelsInfo(): Promise<TtsModelInfo[]> {
+  return invoke<TtsModelInfo[]>("tts_models_info");
+}
+
+export async function downloadTtsModel(modelId: string): Promise<string> {
+  return invoke<string>("download_tts_model", { modelId });
+}
+
+export async function cancelTtsDownload(): Promise<void> {
+  await invoke("cancel_tts_download");
+}
+
+export async function deleteTtsModel(modelId: string): Promise<void> {
+  await invoke("delete_tts_model", { modelId });
+}
+
+export async function ttsRunnerInfo(): Promise<TtsRunnerInfo> {
+  return invoke<TtsRunnerInfo>("tts_runner_info");
+}
+
+export async function downloadTtsRunner(): Promise<TtsRunnerInfo> {
+  return invoke<TtsRunnerInfo>("download_tts_runner");
+}
+
+export async function deleteTtsRunner(): Promise<TtsRunnerInfo> {
+  return invoke<TtsRunnerInfo>("delete_tts_runner");
+}
+
+export async function ttsReferenceBase64(path: string): Promise<string> {
+  return invoke<string>("tts_reference_base64", { path });
+}
+
+export async function ttsStatus(): Promise<ModelStatus> {
+  return invoke<ModelStatus>("tts_status");
+}
+
+export async function ttsStart(): Promise<ModelStatus> {
+  return invoke<ModelStatus>("tts_start");
+}
+
+export async function ttsStop(): Promise<ModelStatus> {
+  return invoke<ModelStatus>("tts_stop");
 }
 
 export async function listVrmModels(): Promise<string[]> {
