@@ -1,11 +1,11 @@
 {
-  "version": "0.1.0-pre.5",
-  "notes": "Настройки в нативном стиле macOS, светлая и тёмная темы во всём приложении, системный звук/танец и настраиваемые кнопки навбара",
-  "pub_date": "2026-11-27T00:06:03.123Z",
+  "version": "0.1.0-pre.6",
+  "notes": "Локальная озвучка: 5 моделей с тегами языков и статусами загрузки, выбор голоса, языка и референса, сглаживание пауз; потоковый вывод ответов.",
+  "pub_date": "2026-11-29T04:30:38.131Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUFBSL1p0aXBVNTBQQzRsWnlyby9sbm9rMGdXYnYxdU56Tzk3RXFKdkRCaGxiR3hYczQ4QjZ1UXcvclJCYVhlZjZ2cTMxTmM5NEdXR05DYzAvTWZSQWdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1NzM3OTU1CWZpbGU6VlJNIFByZS1SZWxlYXNlLmFwcC50YXIuZ3oJdmVyc2lvbjowLjEuMC1wcmUuNQpmbnV0N0hFbFQ3TmhkYXZaMlBwc0FHQm9PR1pSRmZFSVkwVDRKSXExT1pPM2g0ZVIzQlhFQVArclhuckQzUXFSZ3o3a0VqcXMyQlVNZDM1bngvWnlBUT09Cg==",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.0-pre.5/VRM.Pre-Release.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEF4Vjc2TkVnZFdSbTd6Z2s3dmNRWEdRaS8vUXZxME5QVUlxWHM5bStidW5OZ2dCMnVkcitkcUtGYVVHSll0RTljZHNGaHBLbU1jY0ZmNGRKbnV1SUFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTI2NjIxCWZpbGU6VlJNIFByZS1SZWxlYXNlLmFwcC50YXIuZ3oJdmVyc2lvbjowLjEuMC1wcmUuNgp2MDZiMGpOcE1BOGxwSnVnd1VMMzhUc2lHOWd5K01jOTlkSk5NazBiYkVmTDFoRk9WdVVONTBmQ0J4SFA3U0FYc1JSRWM4MkFDajVOTGtSV1ZOelpBdz09Cg==",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.0-pre.6/VRM.Pre-Release.app.tar.gz"
     }
   }
 }
