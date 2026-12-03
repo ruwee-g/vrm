@@ -2,8 +2,16 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, ty
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import Settings from "./Settings";
+import QuickReply from "./QuickReply";
 import VrmStage, { type VrmStageHandle } from "./VrmStage";
 import { useProactiveActivity } from "./useProactiveActivity";
+import { onNotificationClick } from "./notifications";
+import {
+  QUICK_REPLY_LABEL,
+  listenQuickReplyOpenChat,
+  listenQuickReplySubmit,
+  openQuickReply,
+} from "./quickReplyWindow";
 import {
   startUpdateWatcher,
   subscribeToUpdates,
@@ -15,6 +23,7 @@ import {
   requestChatSummary,
   requestGroupChatReply,
   requestGroupChatSummary,
+  requestMemoryCandidates,
 } from "./llm";
 import {
   CAPTURE_ERROR_KEYS,
@@ -48,8 +57,20 @@ import {
   type ReactionId,
 } from "./reactions";
 import {
+  MEMORY_CONTEXT_ITEMS,
+  MEMORY_EXTRACT_DELAY_MS,
+  MEMORY_EXTRACT_MIN_INTERVAL_MS,
+  MEMORY_EXTRACT_MIN_USER_MESSAGES,
+  MEMORY_MAX_ITEMS,
+  formatMemoryBlock,
+  mergeMemoryItems,
+  parseMemoryCandidates,
+  rankMemories,
+} from "./memory";
+import {
   DEFAULT_BACKGROUND_ID,
   DEFAULT_CHARACTER_ID,
+  DEFAULT_MEMORY_SETTINGS,
   DEFAULT_MODEL_ID,
   DEFAULT_SETTINGS,
   appendChatMessage,
@@ -70,6 +91,7 @@ import {
   readChat,
   readChatSummary,
   readCharacterBackgrounds,
+  readMemories,
   readSettings,
   readViewTransform,
   saveBackground,
@@ -88,6 +110,7 @@ import {
   writeCharacterBackgrounds,
   writeCharacters,
   writeLayoutSettings,
+  writeMemories,
   writeSettings,
   writeViewTransform,
   DEFAULT_VIEW_TRANSFORM,
@@ -184,6 +207,17 @@ const isSettingsWindow = (() => {
   }
 })();
 
+const isQuickReplyWindow = (() => {
+  if (new URLSearchParams(window.location.search).get("window") === QUICK_REPLY_LABEL) {
+    return true;
+  }
+  try {
+    return getCurrentWindow().label === QUICK_REPLY_LABEL;
+  } catch {
+    return false;
+  }
+})();
+
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), max);
 
@@ -236,6 +270,7 @@ function modelLabel(modelId: string, baseLabel: string) {
 }
 
 export default function App() {
+  if (isQuickReplyWindow) return <QuickReply />;
   return isSettingsWindow ? <Settings /> : <MainApp />;
 }
 
@@ -244,6 +279,7 @@ function MainApp() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileInputBRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const chatInputRef = useRef<HTMLInputElement>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const recognitionRef = useRef<Recognition | null>(null);
   const localRecorderRef = useRef<LocalMicRecorder | null>(null);
@@ -283,6 +319,11 @@ function MainApp() {
   const llmQueueRef = useRef<Promise<void>>(Promise.resolve());
   const summaryAbortRef = useRef<AbortController | null>(null);
   const summaryBusyRef = useRef(false);
+  const memoryAbortRef = useRef<AbortController | null>(null);
+  const memoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const memoryScheduleRef = useRef<Map<string, { at: number; userCount: number }>>(
+    new Map(),
+  );
   const drainPendingRef = useRef<(characterId?: string) => Promise<void>>(async () => {});
   const didInitRef = useRef(false);
   const navbarTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -417,6 +458,8 @@ function MainApp() {
     () => () => {
       generationRef.current?.controller.abort();
       summaryAbortRef.current?.abort();
+      memoryAbortRef.current?.abort();
+      if (memoryTimerRef.current) clearTimeout(memoryTimerRef.current);
       stopTtsPlayback();
       if (wakeTimerRef.current) clearTimeout(wakeTimerRef.current);
       if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
@@ -692,6 +735,96 @@ function MainApp() {
     }
   };
 
+  const cancelMemoryExtraction = () => {
+    if (memoryTimerRef.current) {
+      clearTimeout(memoryTimerRef.current);
+      memoryTimerRef.current = null;
+    }
+    memoryAbortRef.current?.abort();
+    memoryAbortRef.current = null;
+  };
+
+  const persistMemoryFromReply = async (
+    chatId: string,
+    character: Character,
+    history: ChatMessage[],
+    reply: string,
+  ) => {
+    const controller = new AbortController();
+    memoryAbortRef.current = controller;
+    const memorySettings = settingsRef.current.memory ?? DEFAULT_MEMORY_SETTINGS;
+    const now = Date.now();
+    const userCount = history.filter((message) => message.from === "user").length;
+    memoryScheduleRef.current.set(chatId, { at: now, userCount });
+    try {
+      const source = [
+        ...history,
+        { id: "memory-reply", text: reply, from: "bot" as const },
+      ];
+      const raw = await enqueueLlm(() =>
+        requestMemoryCandidates({
+          settings: settingsRef.current,
+          character,
+          messages: source,
+          signal: controller.signal,
+        }),
+      );
+      if (controller.signal.aborted) return;
+      const candidates = parseMemoryCandidates(raw);
+      if (!candidates.length) return;
+
+      const existing = await readMemories(chatId).catch(() => []);
+      if (controller.signal.aborted) return;
+      const sourceMessageId =
+        [...history].reverse().find((message) => message.from === "user")?.id ?? "";
+      const merged = mergeMemoryItems(existing, candidates, {
+        now,
+        sourceMessageId,
+        maxItems: memorySettings.maxItems || MEMORY_MAX_ITEMS,
+      });
+      await writeMemories(chatId, merged);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        console.error("Не удалось извлечь память", error);
+      }
+    } finally {
+      if (memoryAbortRef.current === controller) memoryAbortRef.current = null;
+    }
+  };
+
+  const scheduleMemoryExtraction = (
+    chatId: string,
+    character: Character,
+    history: ChatMessage[],
+    reply: string,
+  ) => {
+    if (chatId.startsWith("group:")) return;
+    const memorySettings = settingsRef.current.memory ?? DEFAULT_MEMORY_SETTINGS;
+    if (!memorySettings.enabled) return;
+
+    const userCount = history.filter((message) => message.from === "user").length;
+    const now = Date.now();
+    let previous = memoryScheduleRef.current.get(chatId);
+    if (previous && userCount < previous.userCount) {
+      // Чат очистили — счётчик сообщений начался заново.
+      memoryScheduleRef.current.delete(chatId);
+      previous = undefined;
+    }
+    if (previous) {
+      if (now - previous.at < MEMORY_EXTRACT_MIN_INTERVAL_MS) return;
+      if (userCount - previous.userCount < MEMORY_EXTRACT_MIN_USER_MESSAGES) return;
+    } else if (userCount < MEMORY_EXTRACT_MIN_USER_MESSAGES) {
+      return;
+    }
+
+    if (memoryTimerRef.current) clearTimeout(memoryTimerRef.current);
+    memoryTimerRef.current = setTimeout(() => {
+      memoryTimerRef.current = null;
+      if (generationRef.current) return;
+      void persistMemoryFromReply(chatId, character, history, reply);
+    }, MEMORY_EXTRACT_DELAY_MS);
+  };
+
   const performChatRequest = async ({
     chatId,
     history,
@@ -718,10 +851,24 @@ function MainApp() {
     setChatNotice("");
 
     try {
-      const summary = await readChatSummary(chatId).catch(
-        () => ({ text: "", upToMessageId: "", updatedAt: 0 } as ChatSummary),
-      );
+      const memorySettings = settingsRef.current.memory ?? DEFAULT_MEMORY_SETTINGS;
+      const [summary, memories] = await Promise.all([
+        readChatSummary(chatId).catch(
+          () => ({ text: "", upToMessageId: "", updatedAt: 0 } as ChatSummary),
+        ),
+        !grouped && memorySettings.useInReplies
+          ? readMemories(chatId).catch(() => [])
+          : Promise.resolve([]),
+      ]);
       if (controller.signal.aborted) return;
+
+      const lastUserText =
+        [...history].reverse().find((message) => message.from === "user")?.text ?? "";
+      const memoryBlock = grouped
+        ? ""
+        : formatMemoryBlock(
+            rankMemories(memories, lastUserText, Date.now(), MEMORY_CONTEXT_ITEMS),
+          );
 
       const reply = await enqueueLlm(() =>
         grouped
@@ -737,6 +884,7 @@ function MainApp() {
               character: character!,
               history,
               summary: summary.text,
+              memory: memoryBlock || undefined,
               signal: controller.signal,
               onDelta: streamTts
                 ? (delta) => {
@@ -787,6 +935,9 @@ function MainApp() {
         applyReadIds(chatId, pendingIds);
       }
       void ensureSummary(chatId);
+      if (!grouped) {
+        scheduleMemoryExtraction(chatId, character!, history, reply);
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         const detail =
@@ -857,6 +1008,7 @@ function MainApp() {
 
     generationRef.current?.controller.abort();
     generationRef.current = null;
+    cancelMemoryExtraction();
     stopTtsPlayback();
     setGenerating(false);
     setDraft("");
@@ -1773,6 +1925,106 @@ function MainApp() {
     }
     scheduleReveal();
   };
+
+  const selectCharacterRef = useRef(selectCharacter);
+  selectCharacterRef.current = selectCharacter;
+
+  useEffect(() => {
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+
+    const track = (promise: Promise<() => void>, message: string) => {
+      void promise
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisteners.push(fn);
+        })
+        .catch((error) => console.error(message, error));
+    };
+
+    const focusMainWindow = async () => {
+      try {
+        const win = getCurrentWindow();
+        await win.show();
+        await win.unminimize().catch(() => {});
+        await win.setFocus();
+      } catch {
+        // Focus is best effort; still open the chat below.
+      }
+    };
+
+    const isKnownCharacter = (id: string | undefined): id is string =>
+      !!id && charactersRef.current.some((item) => item.id === id);
+
+    const openChat = async (
+      context: { characterId?: string } | null,
+    ) => {
+      await focusMainWindow();
+
+      const targetId = isKnownCharacter(context?.characterId)
+        ? context.characterId
+        : null;
+      if (
+        targetId &&
+        (targetId !== activeCharacterIdRef.current || groupPartnerIdRef.current)
+      ) {
+        await selectCharacterRef.current(targetId);
+      }
+
+      setChatOpen(true);
+      setChatError("");
+      window.requestAnimationFrame(() => chatInputRef.current?.focus());
+    };
+
+    const sendQuickReply = async (payload: {
+      text: string;
+      chatId: string;
+      characterId: string;
+    }) => {
+      const text = payload.text.trim();
+      if (!text) return;
+      await openChat(payload);
+      if (payload.characterId && !isKnownCharacter(payload.characterId)) return;
+      sendUserMessageRef.current?.(text);
+    };
+
+    track(
+      onNotificationClick((context) => {
+        if (disposed) return;
+        if (!context) {
+          void openChat(null);
+          return;
+        }
+        void openQuickReply({
+          chatId: context.chatId,
+          characterId: context.characterId,
+          title: context.title,
+          body: context.body,
+        }).catch(() => void openChat(context));
+      }),
+      "Не удалось слушать клики по уведомлениям",
+    );
+
+    track(
+      listenQuickReplySubmit((payload) => {
+        if (!disposed) void sendQuickReply(payload);
+      }),
+      "Не удалось слушать быстрые ответы",
+    );
+
+    track(
+      listenQuickReplyOpenChat((context) => {
+        if (!disposed) void openChat(context);
+      }),
+      "Не удалось слушать открытие чата из уведомления",
+    );
+
+    return () => {
+      disposed = true;
+      for (const fn of unlisteners) fn();
+      unlisteners.length = 0;
+    };
+  }, []);
 
   const selectGroupPartner = async (id: string) => {
     if (!id || id === activeCharacterIdRef.current) return;
@@ -3043,6 +3295,7 @@ function MainApp() {
             )}
             <div className="flex items-center gap-2">
               <input
+                ref={chatInputRef}
                 aria-label={t("chat.message")}
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}

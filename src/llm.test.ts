@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildProactiveSystemText, requestProactiveReply } from "./llm";
+import {
+  buildProactiveSystemText,
+  requestChatReply,
+  requestMemoryCandidates,
+  requestProactiveReply,
+} from "./llm";
 import { DEFAULT_SETTINGS, type Character, type ChatMessage } from "./store";
 
 const USER_MARKER = "МАРКЕР_ПОСЛЕДНЕГО_СООБЩЕНИЯ_ПОЛЬЗОВАТЕЛЯ";
@@ -146,5 +151,88 @@ describe("requestProactiveReply", () => {
     expect(body.messages[0].content).not.toContain(USER_MARKER);
     expect(body.temperature).toBe(0.8);
     expect(body.max_tokens).toBe(160);
+  });
+});
+
+function stubChatResponse(content: string) {
+  const fetchMock = vi.fn(async (_url: string, _init: { body: string }) => ({
+    ok: true,
+    json: async () => ({ choices: [{ message: { content } }] }),
+    text: async () => "",
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function sentBody(fetchMock: ReturnType<typeof stubChatResponse>) {
+  const [, init] = fetchMock.mock.calls[0];
+  return JSON.parse(init.body) as {
+    messages: Array<{ role: string; content: string }>;
+    temperature: number;
+    max_tokens?: number;
+  };
+}
+
+describe("requestChatReply memory block", () => {
+  it("inserts the memory block after the time block and before the summary", async () => {
+    const fetchMock = stubChatResponse("Ответ");
+    await requestChatReply({
+      settings,
+      character,
+      history,
+      summary: "Ранее обсуждали книги.",
+      memory: "About the user:\n- Любит кофе",
+      signal: new AbortController().signal,
+    });
+
+    const system = sentBody(fetchMock).messages[0].content;
+    expect(system).toContain("Relevant long-term memory");
+    expect(system).toContain("- Любит кофе");
+    expect(system.indexOf("Relevant long-term memory")).toBeGreaterThan(
+      system.indexOf("It is now"),
+    );
+    expect(system.indexOf("Relevant long-term memory")).toBeLessThan(
+      system.indexOf("Summary of the earlier part"),
+    );
+  });
+
+  it("omits the block when no memory is provided", async () => {
+    const fetchMock = stubChatResponse("Ответ");
+    await requestChatReply({
+      settings,
+      character,
+      history,
+      signal: new AbortController().signal,
+    });
+
+    expect(sentBody(fetchMock).messages[0].content).not.toContain(
+      "Relevant long-term memory",
+    );
+  });
+});
+
+describe("requestMemoryCandidates", () => {
+  it("sends a low-temperature extraction request with recent messages", async () => {
+    const raw = '[{"scope":"user","kind":"fact","text":"Любит кофе","confidence":0.9}]';
+    const fetchMock = stubChatResponse(raw);
+
+    const result = await requestMemoryCandidates({
+      settings,
+      character,
+      messages: history,
+      signal: new AbortController().signal,
+    });
+
+    expect(result).toBe(raw);
+    const body = sentBody(fetchMock);
+    expect(body.temperature).toBe(0.1);
+    expect(body.max_tokens).toBe(400);
+    expect(body.messages).toHaveLength(2);
+    expect(body.messages[0].role).toBe("system");
+    expect(body.messages[0].content).toContain("JSON array");
+    expect(body.messages[0].content).toContain("Never store secrets");
+    expect(body.messages[1].role).toBe("user");
+    expect(body.messages[1].content).toContain(USER_MARKER);
+    expect(body.messages[1].content).toContain("Аня:");
   });
 });

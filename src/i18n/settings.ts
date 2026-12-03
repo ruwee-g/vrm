@@ -248,6 +248,41 @@ export const settingsEn = {
   "settings.group.notice.deleted": "Conversation history deleted",
   "settings.group.notice.deleteFailed": "Couldn't delete the conversation",
 
+  "settings.memory.title": "Memory",
+  "settings.memory.description":
+    "What the character remembers between conversations.",
+  "settings.memory.autoTitle": "Remember automatically",
+  "settings.memory.autoDescription":
+    "Extract durable facts after every few messages",
+  "settings.memory.useTitle": "Use memory in replies",
+  "settings.memory.useDescription":
+    "Add relevant facts to the character's prompt",
+  "settings.memory.maxItems": "Maximum records",
+  "settings.memory.maxItemsHelper":
+    "Older, weaker records are dropped first. Range 20–500.",
+  "settings.memory.listTitle": "Saved memories",
+  "settings.memory.listDescription":
+    "Review, edit and pin what the character remembers. Clearing the chat also clears this list.",
+  "settings.memory.character": "Character",
+  "settings.memory.count": "{count} of {max} records",
+  "settings.memory.empty": "Nothing remembered yet. Talk for a few exchanges.",
+  "settings.memory.pinned": "Pinned",
+  "settings.memory.pin": "Pin",
+  "settings.memory.unpin": "Unpin",
+  "settings.memory.forgetAll": "Forget all",
+  "settings.memory.confirmForget": "Delete all memories for “{name}”?",
+  "settings.memory.saved": "Memory saved",
+  "settings.memory.saveFailed": "Couldn't save memory",
+  "settings.memory.loadFailed": "Couldn't load memory",
+  "settings.memory.deleteFailed": "Couldn't delete memory",
+  "settings.memory.forgot": "All memories deleted",
+  "settings.memory.scopeUser": "About the user",
+  "settings.memory.scopeCharacter": "About the character",
+  "settings.memory.scopeRelationship": "Shared history",
+  "settings.memory.kindFact": "Fact",
+  "settings.memory.kindPreference": "Preference",
+  "settings.memory.kindEvent": "Event",
+
   "settings.speech.mic.title": "Microphone",
   "settings.speech.mic.description":
     "Main speech recognition settings.",
@@ -680,6 +715,41 @@ export const settingsRu: Record<keyof typeof settingsEn, string> = {
   "settings.group.confirmDelete": "Удалить историю этой беседы?",
   "settings.group.notice.deleted": "История беседы удалена",
   "settings.group.notice.deleteFailed": "Не удалось удалить беседу",
+
+  "settings.memory.title": "Память",
+  "settings.memory.description":
+    "Что персонаж помнит между разговорами.",
+  "settings.memory.autoTitle": "Запоминать автоматически",
+  "settings.memory.autoDescription":
+    "Извлекать устойчивые факты после нескольких сообщений",
+  "settings.memory.useTitle": "Использовать память в ответах",
+  "settings.memory.useDescription":
+    "Добавлять релевантные факты в промпт персонажа",
+  "settings.memory.maxItems": "Максимум записей",
+  "settings.memory.maxItemsHelper":
+    "Сначала удаляются старые и слабые записи. Диапазон 20–500.",
+  "settings.memory.listTitle": "Сохранённая память",
+  "settings.memory.listDescription":
+    "Просматривайте, редактируйте и закрепляйте то, что помнит персонаж. Очистка чата также очищает этот список.",
+  "settings.memory.character": "Персонаж",
+  "settings.memory.count": "{count} из {max} записей",
+  "settings.memory.empty": "Пока ничего не запомнено. Поговорите несколько обменов.",
+  "settings.memory.pinned": "Закреплено",
+  "settings.memory.pin": "Закрепить",
+  "settings.memory.unpin": "Открепить",
+  "settings.memory.forgetAll": "Забыть всё",
+  "settings.memory.confirmForget": "Удалить всю память о «{name}»?",
+  "settings.memory.saved": "Память сохранена",
+  "settings.memory.saveFailed": "Не удалось сохранить память",
+  "settings.memory.loadFailed": "Не удалось загрузить память",
+  "settings.memory.deleteFailed": "Не удалось удалить память",
+  "settings.memory.forgot": "Вся память удалена",
+  "settings.memory.scopeUser": "О пользователе",
+  "settings.memory.scopeCharacter": "О персонаже",
+  "settings.memory.scopeRelationship": "Общая история",
+  "settings.memory.kindFact": "Факт",
+  "settings.memory.kindPreference": "Предпочтение",
+  "settings.memory.kindEvent": "Событие",
 
   "settings.speech.mic.title": "Микрофон",
   "settings.speech.mic.description":

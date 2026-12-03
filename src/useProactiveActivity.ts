@@ -1,10 +1,7 @@
 import type { RefObject } from "react";
 import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  isPermissionGranted,
-  sendNotification,
-} from "@tauri-apps/plugin-notification";
+import { notifyProactive } from "./notifications";
 import { requestProactiveReply } from "./llm";
 import {
   GREETING_AWAY_MS,
@@ -70,12 +67,19 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
     let disposed = false;
     let unlisten: (() => void) | null = null;
     let ticking = false;
+    let warnedAboutFocus = false;
 
     const isWindowFocused = async (): Promise<boolean> => {
       try {
         return await win.isFocused();
-      } catch {
-        return true;
+      } catch (error) {
+        if (!warnedAboutFocus) {
+          warnedAboutFocus = true;
+          console.warn("Couldn't read window focus; assuming background", error);
+        }
+        // Prefer a redundant notification over silently losing one when the
+        // window state cannot be read.
+        return false;
       }
     };
 
@@ -217,13 +221,12 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
         lastProactiveKindRef.current = kind;
         saveLastProactiveKind(characterId, kind);
 
-        if (!(await isWindowFocused()) && (await isPermissionGranted().catch(() => false))) {
-          try {
-            await sendNotification({
-              title: character.name,
-              body: parseReaction(reply).text,
-            });
-          } catch {}
+        if (!(await isWindowFocused())) {
+          await notifyProactive({
+            title: character.name,
+            body: parseReaction(reply).text,
+            context: { chatId, characterId },
+          }).catch(() => {});
         }
       } catch (error) {
         if (!controller.signal.aborted) {

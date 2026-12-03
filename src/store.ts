@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_PRERELEASE } from "./channel";
 import type { UiLanguage } from "./i18n";
+import type { MemoryItem } from "./memory";
 import type { NavbarButtonId } from "./navbarButtons";
 import type { TtsModelId } from "./ttsModels";
 
@@ -35,6 +36,18 @@ export type GroupSettings = {
 export type PersonaSettings = {
   name: string;
   description: string;
+};
+
+export type MemorySettings = {
+  enabled: boolean;
+  useInReplies: boolean;
+  maxItems: number;
+};
+
+export const DEFAULT_MEMORY_SETTINGS: MemorySettings = {
+  enabled: true,
+  useInReplies: true,
+  maxItems: 120,
 };
 
 export type SpeechSettings = {
@@ -146,6 +159,7 @@ export type AppSettings = {
   tts: TtsSettings;
   group: GroupSettings;
   persona: PersonaSettings;
+  memory: MemorySettings;
   modelMode: ModelMode;
   api: ApiSettings;
 };
@@ -372,6 +386,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tts: DEFAULT_TTS_SETTINGS,
   group: DEFAULT_GROUP_SETTINGS,
   persona: DEFAULT_PERSONA_SETTINGS,
+  memory: DEFAULT_MEMORY_SETTINGS,
   modelMode: "local",
   api: DEFAULT_API_SETTINGS,
 };
@@ -461,6 +476,21 @@ export async function writeChatSummary(
   summary: ChatSummary,
 ): Promise<void> {
   await invoke("write_chat_summary", { characterId, summary });
+}
+
+export async function readMemories(characterId: string): Promise<MemoryItem[]> {
+  return invoke<MemoryItem[]>("read_memories", { characterId });
+}
+
+export async function writeMemories(
+  characterId: string,
+  items: MemoryItem[],
+): Promise<void> {
+  await invoke("write_memories", { characterId, items });
+}
+
+export async function deleteMemories(characterId: string): Promise<void> {
+  await invoke("delete_memories", { characterId });
 }
 
 export const viewTransformKey = (characterId: string, viewMode: ViewMode) =>

@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
-  isPermissionGranted,
-  requestPermission,
-} from "@tauri-apps/plugin-notification";
+  ensureNotificationPermission,
+  notificationPermission,
+  notifyTest,
+  type NotificationPermissionState,
+} from "./notifications";
 import {
   CAPTURE_ERROR_KEYS,
   SpeechCaptureError,
@@ -22,6 +24,12 @@ import { IS_PRERELEASE } from "./channel";
 import { applyTheme, isTheme, listenThemeChanges, writeTheme } from "./theme";
 import { useT, useUiLanguage, writeUiLanguage } from "./uiLanguage";
 import type { TranslationKey, UiLanguage } from "./i18n";
+import {
+  normalizeMemoryText,
+  type MemoryItem,
+  type MemoryKind,
+  type MemoryScope,
+} from "./memory";
 import { fetchTtsVoices, referenceDurationFromBase64, ttsPlayer } from "./tts";
 import {
   startSystemAudio,
@@ -40,6 +48,7 @@ import {
 } from "./updates";
 import {
   DEFAULT_BACKGROUND_ID,
+  DEFAULT_MEMORY_SETTINGS,
   DEFAULT_MODEL_ID,
   DEFAULT_PERSONA_SETTINGS,
   DEFAULT_SETTINGS,
@@ -53,6 +62,7 @@ import {
   clearChat,
   dataUrlBytes,
   deleteBackground,
+  deleteMemories,
   deleteSpeechModel,
   deleteTtsModel,
   deleteTtsRunner,
@@ -69,6 +79,7 @@ import {
   openDataDir,
   readBackground,
   readCharacters,
+  readMemories,
   readVrmModelBase64,
   readVrmPreview,
   readCharacterBackgrounds,
@@ -98,6 +109,7 @@ import {
   validateRunner,
   writeCharacterBackgrounds,
   writeCharacters,
+  writeMemories,
   writeSettings,
   type ApiSettings,
   type AppSettings,
@@ -110,6 +122,7 @@ import {
   type GroupSettings,
   type IdleIntensity,
   type KvCache,
+  type MemorySettings,
   type ModelMode,
   type ModelStatus,
   type NavbarVisibility,
@@ -274,11 +287,7 @@ function isParakeetLanguage(value: string): boolean {
 }
 
 async function requestNotificationAccess(): Promise<void> {
-  try {
-    if (await isPermissionGranted()) return;
-    const permission = await requestPermission();
-    if (permission === "denied") return;
-  } catch {}
+  await ensureNotificationPermission();
 }
 
 function clamp(value: number, min: number, max: number) {
@@ -339,6 +348,7 @@ type SectionId =
   | "characters"
   | "persona"
   | "group"
+  | "memory"
   | "speech"
   | "tts"
   | "credits";
@@ -384,6 +394,11 @@ const SECTIONS: Array<{
     descriptionKey: "settings.nav.groupDescription",
   },
   {
+    id: "memory",
+    labelKey: "settings.nav.memory",
+    descriptionKey: "settings.nav.memoryDescription",
+  },
+  {
     id: "speech",
     labelKey: "settings.nav.speech",
     descriptionKey: "settings.nav.speechDescription",
@@ -399,6 +414,25 @@ const SECTIONS: Array<{
     descriptionKey: "settings.nav.creditsDescription",
   },
 ];
+
+const NOTIFICATION_STATUS_KEYS: Record<NotificationPermissionState, TranslationKey> = {
+  granted: "settings.general.notifications.statusGranted",
+  denied: "settings.general.notifications.statusDenied",
+  prompt: "settings.general.notifications.statusPrompt",
+  unsupported: "settings.general.notifications.statusUnsupported",
+};
+
+const MEMORY_SCOPE_ORDER: MemoryScope[] = ["user", "character", "relationship"];
+const MEMORY_SCOPE_LABELS: Record<MemoryScope, TranslationKey> = {
+  user: "settings.memory.scopeUser",
+  character: "settings.memory.scopeCharacter",
+  relationship: "settings.memory.scopeRelationship",
+};
+const MEMORY_KIND_LABELS: Record<MemoryKind, TranslationKey> = {
+  fact: "settings.memory.kindFact",
+  preference: "settings.memory.kindPreference",
+  event: "settings.memory.kindEvent",
+};
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
   return <span className="settings-label">{children}</span>;
@@ -876,6 +910,11 @@ export default function Settings() {
   const [chatNotice, setChatNotice] = useState("");
   const [groupChats, setGroupChats] = useState<GroupChatInfo[]>([]);
   const [groupNotice, setGroupNotice] = useState("");
+  const [memoryCharacterId, setMemoryCharacterId] = useState<string | null>(null);
+  const [memoryItems, setMemoryItems] = useState<MemoryItem[]>([]);
+  const [memoryLoading, setMemoryLoading] = useState(false);
+  const [memoryError, setMemoryError] = useState(false);
+  const [memoryNotice, setMemoryNotice] = useState("");
   const [avatarCropSource, setAvatarCropSource] = useState<string | null>(null);
   const [avatarCropSize, setAvatarCropSize] = useState<{
     width: number;
@@ -911,6 +950,13 @@ export default function Settings() {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateNotice, setUpdateNotice] = useState("");
+  const [notificationState, setNotificationState] =
+    useState<NotificationPermissionState | null>(null);
+  const [notificationNotice, setNotificationNotice] = useState<{
+    text: string;
+    tone: NoticeTone;
+  } | null>(null);
+  const [notificationBusy, setNotificationBusy] = useState(false);
   const [sttState, setSttState] = useState<ModelStatus>({ status: "idle", message: "" });
   const [systemAudioState, setSystemAudioState] = useState<SystemAudioStatus | null>(null);
   const systemAudioChunksRef = useRef(0);
@@ -946,6 +992,46 @@ export default function Settings() {
       .then(setGroupChats)
       .catch(() => setGroupChats([]));
   }, [section]);
+
+  useEffect(() => {
+    if (section !== "memory") return;
+    setMemoryCharacterId((current) => {
+      if (current && characters.some((character) => character.id === current)) {
+        return current;
+      }
+      if (characters.some((character) => character.id === settings.activeCharacterId)) {
+        return settings.activeCharacterId;
+      }
+      return characters[0]?.id ?? null;
+    });
+  }, [section, characters, settings.activeCharacterId]);
+
+  useEffect(() => {
+    if (section !== "memory" || !memoryCharacterId) {
+      setMemoryItems([]);
+      return;
+    }
+    let active = true;
+    setMemoryLoading(true);
+    setMemoryError(false);
+    setMemoryNotice("");
+    void readMemories(memoryCharacterId)
+      .then((items) => {
+        if (active) setMemoryItems(items);
+      })
+      .catch(() => {
+        if (active) {
+          setMemoryItems([]);
+          setMemoryError(true);
+        }
+      })
+      .finally(() => {
+        if (active) setMemoryLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [section, memoryCharacterId]);
 
   useEffect(() => {
     let active = true;
@@ -1247,6 +1333,10 @@ export default function Settings() {
   }, [section]);
 
   useEffect(() => {
+    void notificationPermission().then(setNotificationState);
+  }, []);
+
+  useEffect(() => {
     let unlisten: (() => void) | null = null;
     void listen<SpeechDownloadProgress>("speech-download-progress", ({ payload }) => {
       setSpeechDownload(payload);
@@ -1511,6 +1601,48 @@ export default function Settings() {
     );
   };
 
+  const enableNotifications = async () => {
+    setNotificationBusy(true);
+    setNotificationNotice(null);
+    try {
+      const next = await ensureNotificationPermission();
+      setNotificationState(next);
+      if (next === "denied") {
+        setNotificationNotice({
+          text: t("settings.general.notifications.deniedHint"),
+          tone: "warning",
+        });
+      } else if (next === "unsupported") {
+        setNotificationNotice({
+          text: t("settings.general.notifications.unsupportedHint"),
+          tone: "warning",
+        });
+      }
+    } finally {
+      setNotificationBusy(false);
+    }
+  };
+
+  const testNotification = async () => {
+    setNotificationBusy(true);
+    setNotificationNotice(null);
+    try {
+      const sent = await notifyTest({
+        title: t("settings.general.notifications.testTitle"),
+        body: t("settings.general.notifications.testBody"),
+      });
+      setNotificationNotice({
+        text: sent
+          ? t("settings.general.notifications.testSent")
+          : t("settings.general.notifications.testFailed"),
+        tone: sent ? "success" : "warning",
+      });
+      setNotificationState(await notificationPermission());
+    } finally {
+      setNotificationBusy(false);
+    }
+  };
+
   const updateSpeech = (patch: Partial<SpeechSettings>): Promise<void> => {
     const next = {
       ...settings,
@@ -1570,6 +1702,78 @@ export default function Settings() {
     return writeSettings(next).catch((error) =>
       console.error("Не удалось сохранить персону", error),
     );
+  };
+
+  const updateMemory = (patch: Partial<MemorySettings>): Promise<void> => {
+    const next = {
+      ...settings,
+      memory: { ...DEFAULT_MEMORY_SETTINGS, ...settings.memory, ...patch },
+    };
+    setSettings(next);
+    return writeSettings(next).catch((error) =>
+      console.error("Не удалось сохранить настройки памяти", error),
+    );
+  };
+
+  const persistMemoryItems = async (next: MemoryItem[]) => {
+    if (!memoryCharacterId) return;
+    setMemoryItems(next);
+    setMemoryNotice("");
+    try {
+      await writeMemories(memoryCharacterId, next);
+      setMemoryNotice(t("settings.memory.saved"));
+    } catch (error) {
+      console.error("Не удалось сохранить память", error);
+      setMemoryNotice(t("settings.memory.saveFailed"));
+    }
+  };
+
+  const editMemoryText = (id: string, text: string) => {
+    setMemoryItems((current) =>
+      current.map((item) => (item.id === id ? { ...item, text } : item)),
+    );
+  };
+
+  const commitMemoryText = (id: string) => {
+    const current = memoryItems.find((item) => item.id === id);
+    if (!current) return;
+    const text = normalizeMemoryText(current.text);
+    if (!text) {
+      void removeMemoryItem(id);
+      return;
+    }
+    if (text === current.text) return;
+    void persistMemoryItems(
+      memoryItems.map((item) => (item.id === id ? { ...item, text } : item)),
+    );
+  };
+
+  const toggleMemoryPin = (id: string) => {
+    void persistMemoryItems(
+      memoryItems.map((item) =>
+        item.id === id ? { ...item, pinned: !item.pinned } : item,
+      ),
+    );
+  };
+
+  const removeMemoryItem = (id: string) => {
+    void persistMemoryItems(memoryItems.filter((item) => item.id !== id));
+  };
+
+  const forgetAllMemories = async () => {
+    if (!memoryCharacterId) return;
+    const character = characters.find((item) => item.id === memoryCharacterId);
+    const name = character?.name ?? t("settings.memory.character");
+    if (!window.confirm(t("settings.memory.confirmForget", { name }))) return;
+    setMemoryItems([]);
+    setMemoryNotice("");
+    try {
+      await deleteMemories(memoryCharacterId);
+      setMemoryNotice(t("settings.memory.forgot"));
+    } catch (error) {
+      console.error("Не удалось удалить память", error);
+      setMemoryNotice(t("settings.memory.deleteFailed"));
+    }
   };
 
   const updateApi = (patch: Partial<ApiSettings>): Promise<void> => {
@@ -1951,6 +2155,12 @@ export default function Settings() {
     setChatNotice("");
     void writeCharacters(next).catch((error) =>
       console.error("Не удалось сохранить персонажей", error),
+    );
+    void deleteMemories(selectedId).catch((error) =>
+      console.error("Не удалось удалить память персонажа", error),
+    );
+    setMemoryCharacterId((current) =>
+      current === selectedId ? (next[0]?.id ?? null) : current,
     );
     if (settings.activeCharacterId === selectedId) {
       setSettings((current) => ({ ...current, activeCharacterId: next[0].id }));
@@ -2533,6 +2743,7 @@ export default function Settings() {
   ) as Record<ModelMode, string>;
 
   const selected = characters.find((character) => character.id === selectedId) ?? null;
+  const memorySettings = { ...DEFAULT_MEMORY_SETTINGS, ...settings.memory };
   const characterBackgroundState = selected
     ? normalizeCharacterBackgrounds(
         charBackgrounds[selected.id] ?? emptyCharacterBackgrounds(),
@@ -2824,6 +3035,54 @@ export default function Settings() {
                     onChange={(value) => void updateSettings({ manualMusic: value })}
                   />
                 </div>
+              </Card>
+
+              <Card
+                title={t("settings.general.notifications.title")}
+                description={t("settings.general.notifications.description")}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {notificationState && (
+                    <StatusChip
+                      tone={
+                        notificationState === "granted"
+                          ? "success"
+                          : notificationState === "denied" ||
+                              notificationState === "unsupported"
+                            ? "error"
+                            : "warning"
+                      }
+                    >
+                      {t(NOTIFICATION_STATUS_KEYS[notificationState])}
+                    </StatusChip>
+                  )}
+                  <Button
+                    onClick={() => void enableNotifications()}
+                    disabled={
+                      notificationBusy ||
+                      notificationState === "granted" ||
+                      notificationState === "unsupported"
+                    }
+                  >
+                    {t("settings.general.notifications.enable")}
+                  </Button>
+                  <Button
+                    onClick={() => void testNotification()}
+                    disabled={notificationBusy}
+                  >
+                    {t("settings.general.notifications.test")}
+                  </Button>
+                </div>
+                <Helper className="mt-2">
+                  {t("settings.general.notifications.helper")}
+                </Helper>
+                {notificationNotice && (
+                  <div className="mt-3">
+                    <Notice tone={notificationNotice.tone}>
+                      {notificationNotice.text}
+                    </Notice>
+                  </div>
+                )}
               </Card>
 
               <Card
@@ -4065,6 +4324,155 @@ export default function Settings() {
                   <Helper>{t("settings.group.empty")}</Helper>
                 )}
                 {groupNotice && <Notice>{groupNotice}</Notice>}
+              </Card>
+            </div>
+          )}
+
+          {section === "memory" && (
+            <div className="settings-stack">
+              <Card
+                title={t("settings.memory.title")}
+                description={t("settings.memory.description")}
+              >
+                <div className="settings-toggle-list">
+                  <ToggleRow
+                    label={t("settings.memory.autoTitle")}
+                    description={t("settings.memory.autoDescription")}
+                    checked={memorySettings.enabled}
+                    onChange={(value) => void updateMemory({ enabled: value })}
+                  />
+                  <ToggleRow
+                    label={t("settings.memory.useTitle")}
+                    description={t("settings.memory.useDescription")}
+                    checked={memorySettings.useInReplies}
+                    onChange={(value) => void updateMemory({ useInReplies: value })}
+                  />
+                </div>
+
+                <div className="settings-divider" />
+
+                <FieldLabel>{t("settings.memory.maxItems")}</FieldLabel>
+                <input
+                  key={memorySettings.maxItems}
+                  type="number"
+                  min={20}
+                  max={500}
+                  defaultValue={memorySettings.maxItems}
+                  onBlur={(event) =>
+                    void updateMemory({
+                      maxItems: clamp(Number(event.target.value) || 120, 20, 500),
+                    })
+                  }
+                  className="settings-input is-narrow"
+                />
+                <Helper className="mt-1">{t("settings.memory.maxItemsHelper")}</Helper>
+              </Card>
+
+              <Card
+                title={t("settings.memory.listTitle")}
+                description={t("settings.memory.listDescription")}
+                action={
+                  <Button
+                    variant="ghost"
+                    className="settings-mini"
+                    disabled={!memoryCharacterId || !memoryItems.length}
+                    onClick={() => void forgetAllMemories()}
+                  >
+                    {t("settings.memory.forgetAll")}
+                  </Button>
+                }
+              >
+                <FieldLabel>{t("settings.memory.character")}</FieldLabel>
+                <select
+                  value={memoryCharacterId ?? ""}
+                  onChange={(event) => setMemoryCharacterId(event.target.value)}
+                  className="settings-select"
+                >
+                  {characters.map((character) => (
+                    <option key={character.id} value={character.id}>
+                      {character.name}
+                    </option>
+                  ))}
+                </select>
+                <Helper className="mt-1">
+                  {t("settings.memory.count", {
+                    count: memoryItems.length,
+                    max: memorySettings.maxItems,
+                  })}
+                </Helper>
+
+                <div className="settings-divider" />
+
+                {memoryLoading ? (
+                  <Helper>…</Helper>
+                ) : memoryError ? (
+                  <Helper>{t("settings.memory.loadFailed")}</Helper>
+                ) : memoryItems.length === 0 ? (
+                  <Helper>{t("settings.memory.empty")}</Helper>
+                ) : (
+                  <div className="settings-memory-list">
+                    {MEMORY_SCOPE_ORDER.map((scope) => {
+                      const scoped = memoryItems.filter((item) => item.scope === scope);
+                      if (!scoped.length) return null;
+                      return (
+                        <div key={scope} className="settings-memory-group">
+                          <div className="settings-subhead">
+                            {t(MEMORY_SCOPE_LABELS[scope])}
+                          </div>
+                          {scoped.map((item) => (
+                            <div
+                              key={item.id}
+                              className={`settings-memory-row${item.pinned ? " is-pinned" : ""}`}
+                            >
+                              <input
+                                value={item.text}
+                                onChange={(event) =>
+                                  editMemoryText(item.id, event.target.value)
+                                }
+                                onBlur={() => commitMemoryText(item.id)}
+                                className="settings-input"
+                                aria-label={t(MEMORY_SCOPE_LABELS[item.scope])}
+                              />
+                              <div className="settings-memory-meta">
+                                <span className="settings-chip is-muted">
+                                  {t(MEMORY_KIND_LABELS[item.kind])}
+                                </span>
+                                <span className="settings-memory-confidence">
+                                  {Math.round(item.confidence * 100)}%
+                                </span>
+                                {item.pinned && (
+                                  <span className="settings-chip is-info">
+                                    {t("settings.memory.pinned")}
+                                  </span>
+                                )}
+                                <div className="settings-mini-actions">
+                                  <Button
+                                    variant={item.pinned ? "primary" : "ghost"}
+                                    className="settings-mini"
+                                    onClick={() => toggleMemoryPin(item.id)}
+                                  >
+                                    {item.pinned
+                                      ? t("settings.memory.unpin")
+                                      : t("settings.memory.pin")}
+                                  </Button>
+                                  <Button
+                                    variant="danger"
+                                    className="settings-mini"
+                                    onClick={() => removeMemoryItem(item.id)}
+                                  >
+                                    {t("common.delete")}
+                                  </Button>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {memoryNotice && <Notice>{memoryNotice}</Notice>}
               </Card>
             </div>
           )}

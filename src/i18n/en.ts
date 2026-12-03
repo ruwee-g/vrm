@@ -96,6 +96,13 @@ export const en = {
   "chat.screenshotReadFailed": "Couldn't read the screenshot",
   "chat.screenshotProcessFailed": "Couldn't process the screenshot",
 
+  "quickReply.title": "Quick reply",
+  "quickReply.replyTo": "Reply to {name}",
+  "quickReply.placeholder": "Quick reply…",
+  "quickReply.send": "Send",
+  "quickReply.openChat": "Open chat",
+  "quickReply.close": "Close",
+
   "speech.micStarting": "microphone…",
   "speech.micListening": "listening",
   "speech.micError": "microphone error",
@@ -153,6 +160,9 @@ export const en = {
   "settings.nav.group": "Conversation",
   "settings.nav.groupDescription":
     "Rules for a two-character conversation.",
+  "settings.nav.memory": "Memory",
+  "settings.nav.memoryDescription":
+    "Long-term facts about you and each character.",
   "settings.nav.speech": "Speech",
   "settings.nav.speechDescription":
     "Microphone, recognition engines and testing.",
@@ -215,6 +225,26 @@ export const en = {
   "settings.general.manualMusic.label": "Manual music mode",
   "settings.general.manualMusic.description":
     "Forces the dancing state for the live model. Useful for checking the animation.",
+  "settings.general.notifications.title": "Notifications",
+  "settings.general.notifications.description":
+    "System alerts when a character writes while the app is in the background.",
+  "settings.general.notifications.statusGranted": "Allowed",
+  "settings.general.notifications.statusDenied": "Blocked in system settings",
+  "settings.general.notifications.statusPrompt": "Not allowed yet",
+  "settings.general.notifications.statusUnsupported": "Unavailable",
+  "settings.general.notifications.enable": "Allow notifications",
+  "settings.general.notifications.test": "Send test",
+  "settings.general.notifications.helper":
+    "Used for proactive character messages. If alerts do not appear, check this app's permission in the system settings.",
+  "settings.general.notifications.deniedHint":
+    "Notifications are blocked. Allow them for this app in the system settings, then try again.",
+  "settings.general.notifications.unsupportedHint":
+    "Notifications are not available on this system.",
+  "settings.general.notifications.testTitle": "VRM",
+  "settings.general.notifications.testBody": "Notifications are working.",
+  "settings.general.notifications.testSent": "Test notification sent.",
+  "settings.general.notifications.testFailed":
+    "Couldn't send the test notification. Check the system permission.",
   "settings.general.startup.title": "Startup",
   "settings.general.startup.description": "What happens when the app starts.",
   "settings.general.startup.launchAtLogin.label": "Launch at system startup",

@@ -55,6 +55,7 @@ const AVATARS_DIR: &str = "avatars";
 const SCREENSHOTS_DIR: &str = "screenshots";
 const CHATS_FILE: &str = "chats.json";
 const SUMMARIES_FILE: &str = "summaries.json";
+const MEMORY_FILE: &str = "memory.json";
 const VIEWS_FILE: &str = "views.json";
 const BACKGROUNDS_FILE: &str = "background_library.json";
 const CHARACTER_BACKGROUNDS_FILE: &str = "character_backgrounds.json";
@@ -438,6 +439,39 @@ impl Default for PersonaSettings {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct MemorySettings {
+    #[serde(default = "default_memory_enabled")]
+    enabled: bool,
+    #[serde(default = "default_memory_use_in_replies")]
+    use_in_replies: bool,
+    #[serde(default = "default_memory_max_items")]
+    max_items: u32,
+}
+
+fn default_memory_enabled() -> bool {
+    true
+}
+
+fn default_memory_use_in_replies() -> bool {
+    true
+}
+
+fn default_memory_max_items() -> u32 {
+    120
+}
+
+impl Default for MemorySettings {
+    fn default() -> Self {
+        Self {
+            enabled: default_memory_enabled(),
+            use_in_replies: default_memory_use_in_replies(),
+            max_items: default_memory_max_items(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Default)]
 #[serde(rename_all = "lowercase")]
 enum IdleIntensity {
@@ -504,6 +538,8 @@ struct AppSettings {
     #[serde(default)]
     persona: PersonaSettings,
     #[serde(default)]
+    memory: MemorySettings,
+    #[serde(default)]
     model_mode: ModelMode,
     #[serde(default)]
     api: ApiSettings,
@@ -567,6 +603,7 @@ impl Default for AppSettings {
             tts: TtsSettings::default(),
             group: GroupSettings::default(),
             persona: PersonaSettings::default(),
+            memory: MemorySettings::default(),
             model_mode: ModelMode::default(),
             api: ApiSettings::default(),
         }
@@ -995,6 +1032,29 @@ impl Default for ChatSummary {
             updated_at: 0,
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct MemoryItem {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    confidence: f64,
+    #[serde(default)]
+    created_at: u64,
+    #[serde(default)]
+    last_seen_at: u64,
+    #[serde(default)]
+    source_message_id: String,
+    #[serde(default)]
+    pinned: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -1869,7 +1929,12 @@ fn clear_chat(app: AppHandle, character_id: String) -> Result<(), String> {
     let mut summaries =
         read_json::<HashMap<String, ChatSummary>>(&app, SUMMARIES_FILE, HashMap::new())?;
     summaries.remove(&character_id);
-    write_json(&app, SUMMARIES_FILE, &summaries)
+    write_json(&app, SUMMARIES_FILE, &summaries)?;
+
+    let mut memories =
+        read_json::<HashMap<String, Vec<MemoryItem>>>(&app, MEMORY_FILE, HashMap::new())?;
+    memories.remove(&character_id);
+    write_json(&app, MEMORY_FILE, &memories)
 }
 
 #[derive(Serialize, Clone)]
@@ -1945,6 +2010,37 @@ fn write_chat_summary(
         read_json::<HashMap<String, ChatSummary>>(&app, SUMMARIES_FILE, HashMap::new())?;
     summaries.insert(character_id, summary);
     write_json(&app, SUMMARIES_FILE, &summaries)
+}
+
+#[tauri::command]
+fn read_memories(app: AppHandle, character_id: String) -> Result<Vec<MemoryItem>, String> {
+    let memories =
+        read_json::<HashMap<String, Vec<MemoryItem>>>(&app, MEMORY_FILE, HashMap::new())?;
+    Ok(memories.get(&character_id).cloned().unwrap_or_default())
+}
+
+#[tauri::command]
+fn write_memories(
+    app: AppHandle,
+    character_id: String,
+    items: Vec<MemoryItem>,
+) -> Result<(), String> {
+    let mut memories =
+        read_json::<HashMap<String, Vec<MemoryItem>>>(&app, MEMORY_FILE, HashMap::new())?;
+    if items.is_empty() {
+        memories.remove(&character_id);
+    } else {
+        memories.insert(character_id, items);
+    }
+    write_json(&app, MEMORY_FILE, &memories)
+}
+
+#[tauri::command]
+fn delete_memories(app: AppHandle, character_id: String) -> Result<(), String> {
+    let mut memories =
+        read_json::<HashMap<String, Vec<MemoryItem>>>(&app, MEMORY_FILE, HashMap::new())?;
+    memories.remove(&character_id);
+    write_json(&app, MEMORY_FILE, &memories)
 }
 
 #[tauri::command]
@@ -3905,6 +4001,9 @@ pub fn run() {
             mark_chat_messages_read,
             read_chat_summary,
             write_chat_summary,
+            read_memories,
+            write_memories,
+            delete_memories,
             read_view_transform,
             write_view_transform,
             list_backgrounds,
@@ -3976,11 +4075,48 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_llama_build, AppSettings};
+    use super::{parse_llama_build, AppSettings, MemoryItem, MemorySettings};
 
     #[test]
     fn fresh_settings_default_to_english() {
         assert_eq!(AppSettings::default().ui_language, "en");
+    }
+
+    #[test]
+    fn memory_settings_default_to_enabled() {
+        let memory = MemorySettings::default();
+        assert!(memory.enabled);
+        assert!(memory.use_in_replies);
+        assert_eq!(memory.max_items, 120);
+    }
+
+    #[test]
+    fn memory_item_deserializes_from_empty_object() {
+        let item: MemoryItem = serde_json::from_str("{}").unwrap();
+        assert_eq!(item.id, "");
+        assert_eq!(item.text, "");
+        assert!(!item.pinned);
+        assert_eq!(item.confidence, 0.0);
+    }
+
+    #[test]
+    fn memory_item_round_trips_camel_case() {
+        let raw = r#"{
+            "id": "mem-1",
+            "scope": "user",
+            "kind": "fact",
+            "text": "Likes coffee",
+            "confidence": 0.9,
+            "createdAt": 1,
+            "lastSeenAt": 2,
+            "sourceMessageId": "msg-1",
+            "pinned": true
+        }"#;
+        let item: MemoryItem = serde_json::from_str(raw).unwrap();
+        let encoded = serde_json::to_value(&item).unwrap();
+        assert_eq!(encoded["createdAt"], 1);
+        assert_eq!(encoded["sourceMessageId"], "msg-1");
+        assert_eq!(encoded["pinned"], true);
     }
 
     #[test]

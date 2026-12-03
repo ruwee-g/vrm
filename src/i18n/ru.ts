@@ -97,6 +97,13 @@ export const ru: Record<TranslationKey, string> = {
   "chat.screenshotReadFailed": "Не удалось прочитать снимок экрана",
   "chat.screenshotProcessFailed": "Не удалось обработать снимок экрана",
 
+  "quickReply.title": "Быстрый ответ",
+  "quickReply.replyTo": "Ответ для {name}",
+  "quickReply.placeholder": "Быстрый ответ...",
+  "quickReply.send": "Отправить",
+  "quickReply.openChat": "Открыть чат",
+  "quickReply.close": "Закрыть",
+
   "speech.micStarting": "микрофон...",
   "speech.micListening": "слушаю",
   "speech.micError": "ошибка микрофона",
@@ -153,6 +160,9 @@ export const ru: Record<TranslationKey, string> = {
   "settings.nav.group": "Беседа",
   "settings.nav.groupDescription":
     "Правила совместного диалога двух персонажей.",
+  "settings.nav.memory": "Память",
+  "settings.nav.memoryDescription":
+    "Долговременные факты о вас и каждом персонаже.",
   "settings.nav.speech": "Речь",
   "settings.nav.speechDescription":
     "Микрофон, движки распознавания и проверка.",
@@ -215,6 +225,26 @@ export const ru: Record<TranslationKey, string> = {
   "settings.general.manualMusic.label": "Ручной режим музыки",
   "settings.general.manualMusic.description":
     "Принудительно включает танцевальное состояние для живой модели. Полезно для проверки анимации.",
+  "settings.general.notifications.title": "Уведомления",
+  "settings.general.notifications.description":
+    "Системные оповещения, когда персонаж пишет, а приложение свёрнуто.",
+  "settings.general.notifications.statusGranted": "Разрешены",
+  "settings.general.notifications.statusDenied": "Заблокированы в системе",
+  "settings.general.notifications.statusPrompt": "Ещё не разрешены",
+  "settings.general.notifications.statusUnsupported": "Недоступны",
+  "settings.general.notifications.enable": "Разрешить уведомления",
+  "settings.general.notifications.test": "Отправить тест",
+  "settings.general.notifications.helper":
+    "Используются для проактивных сообщений персонажей. Если уведомления не приходят, проверьте разрешение приложения в настройках системы.",
+  "settings.general.notifications.deniedHint":
+    "Уведомления заблокированы. Разрешите их для приложения в настройках системы и попробуйте снова.",
+  "settings.general.notifications.unsupportedHint":
+    "Уведомления недоступны в этой системе.",
+  "settings.general.notifications.testTitle": "VRM",
+  "settings.general.notifications.testBody": "Уведомления работают.",
+  "settings.general.notifications.testSent": "Тестовое уведомление отправлено.",
+  "settings.general.notifications.testFailed":
+    "Не удалось отправить тестовое уведомление. Проверьте разрешение в системе.",
   "settings.general.startup.title": "Параметры запуска",
   "settings.general.startup.description":
     "Что происходит при старте приложения.",

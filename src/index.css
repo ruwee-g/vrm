@@ -1587,6 +1587,45 @@
   font-size: 11px;
 }
 
+.settings-memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-memory-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-memory-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--set-border);
+  border-radius: 8px;
+  background: var(--set-control-fill-soft);
+}
+
+.settings-memory-row.is-pinned {
+  border-color: var(--set-accent);
+}
+
+.settings-memory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-memory-confidence {
+  color: var(--set-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .settings-credits {
   display: flex;
   flex-direction: column;
@@ -2316,4 +2355,178 @@ button.settings-inline-toggle .settings-switch {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+}
+
+/* Quick reply overlay shown after clicking a proactive notification. */
+.quick-reply {
+  --qr-surface: rgb(255 255 255 / 97%);
+  --qr-text: #1d1d1f;
+  --qr-muted: #6e6e73;
+  --qr-border: rgb(60 60 67 / 14%);
+  --qr-field: #f2f2f7;
+  --qr-accent: #0067d6;
+  --qr-accent-text: #ffffff;
+  --qr-ghost-hover: rgb(0 0 0 / 6%);
+
+  box-sizing: border-box;
+  width: 100%;
+  height: 100vh;
+  padding: 10px;
+  background: transparent;
+}
+
+[data-theme="dark"] .quick-reply {
+  --qr-surface: rgb(32 32 34 / 96%);
+  --qr-text: #f5f5f7;
+  --qr-muted: #a1a1a6;
+  --qr-border: rgb(255 255 255 / 14%);
+  --qr-field: #2c2c2e;
+  --qr-accent: #0a84ff;
+  --qr-accent-text: #ffffff;
+  --qr-ghost-hover: rgb(255 255 255 / 8%);
+}
+
+.quick-reply-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--qr-border);
+  border-radius: 16px;
+  background: var(--qr-surface);
+  color: var(--qr-text);
+  box-shadow:
+    0 18px 40px -14px rgb(0 0 0 / 45%),
+    0 2px 8px rgb(0 0 0 / 16%);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+.quick-reply-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quick-reply-drag {
+  flex: 1;
+  min-width: 0;
+}
+
+.quick-reply-title {
+  display: block;
+  overflow: hidden;
+  color: var(--qr-text);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-reply-close {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--qr-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: default;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.quick-reply-close:hover {
+  background: var(--qr-ghost-hover);
+  color: var(--qr-text);
+}
+
+.quick-reply-body {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--qr-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.quick-reply-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--qr-border);
+  border-radius: 10px;
+  background: var(--qr-field);
+  color: var(--qr-text);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.quick-reply-input::placeholder {
+  color: var(--qr-muted);
+}
+
+.quick-reply-input:focus {
+  border-color: var(--qr-accent);
+  box-shadow: 0 0 0 3px rgb(0 103 214 / 18%);
+}
+
+[data-theme="dark"] .quick-reply-input:focus {
+  box-shadow: 0 0 0 3px rgb(10 132 255 / 26%);
+}
+
+.quick-reply-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.quick-reply-button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: default;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.quick-reply-button.is-ghost {
+  background: transparent;
+  color: var(--qr-muted);
+}
+
+.quick-reply-button.is-ghost:hover {
+  background: var(--qr-ghost-hover);
+  color: var(--qr-text);
+}
+
+.quick-reply-button.is-primary {
+  margin-left: auto;
+  background: var(--qr-accent);
+  color: var(--qr-accent-text);
+}
+
+.quick-reply-button.is-primary:hover {
+  filter: brightness(1.06);
+}
+
+.quick-reply-button.is-primary:disabled {
+  opacity: 0.45;
+  filter: none;
 }

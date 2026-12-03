@@ -1,5 +1,11 @@
 import { REACTION_IDS, REACTION_LABELS, REACTION_PROMPT_HINT } from "./reactions";
 import type { ProactiveReplyKind } from "./proactive";
+import {
+  MEMORY_BLOCK_MAX_CHARS,
+  MEMORY_MAX_TOKENS,
+  MEMORY_SOURCE_CHARS,
+  MEMORY_SOURCE_MESSAGES,
+} from "./memory";
 import { DEFAULT_SYSTEM_PROMPT, apiChatCompletion, readChatImage } from "./store";
 import type {
   AppSettings,
@@ -60,11 +66,19 @@ export type ChatRequest = {
   character: Character;
   history: ChatMessage[];
   summary?: string;
+  memory?: string;
   signal: AbortSignal;
   onDelta?: (delta: string) => void;
 };
 
 export type SummaryRequest = {
+  settings: AppSettings;
+  character: Character;
+  messages: ChatMessage[];
+  signal: AbortSignal;
+};
+
+export type MemoryExtractionRequest = {
   settings: AppSettings;
   character: Character;
   messages: ChatMessage[];
@@ -389,6 +403,7 @@ async function requestViaApi(
   settings: AppSettings,
   body: Record<string, unknown>,
   signal: AbortSignal,
+  temperature = 1,
 ): Promise<string> {
   const api = settings.api;
   const baseUrl = api?.baseUrl?.trim() ?? "";
@@ -408,7 +423,7 @@ async function requestViaApi(
     const content = await Promise.race([
       apiChatCompletion(baseUrl, api.apiKey ?? "", model, {
         ...body,
-        temperature: 1,
+        temperature,
       }),
       cancelled,
     ]);
@@ -425,10 +440,11 @@ async function postChatCompletion(
   signal: AbortSignal,
   keepReactions = true,
   onDelta?: (delta: string) => void,
+  temperature = 1,
 ): Promise<string> {
   let content: string;
   if (settings.modelMode === "api") {
-    content = await requestViaApi(settings, body, signal);
+    content = await requestViaApi(settings, body, signal, temperature);
     if (onDelta && content) onDelta(content);
   } else {
     content = await fetchChatCompletion(settings, body, signal, onDelta);
@@ -500,6 +516,7 @@ export async function requestChatReply({
   character,
   history,
   summary,
+  memory,
   signal,
   onDelta,
 }: ChatRequest): Promise<string> {
@@ -513,6 +530,12 @@ export async function requestChatReply({
   const timeBlock = realTimeSystemBlock(character);
   if (timeBlock) systemParts.push(timeBlock);
 
+  const memoryBlock = memory?.trim();
+  if (memoryBlock) {
+    systemParts.push(
+      `Relevant long-term memory (may be outdated, do not mention it as a database):\n${memoryBlock.slice(0, MEMORY_BLOCK_MAX_CHARS)}`,
+    );
+  }
   if (summary?.trim()) {
     systemParts.push(
       `Summary of the earlier part of the conversation:\n${summary.trim().slice(0, SUMMARY_MAX_CHARS)}`,
@@ -655,6 +678,56 @@ export async function requestChatSummary({
     },
     signal,
     false,
+  );
+}
+
+const MEMORY_EXTRACTION_INSTRUCTIONS = [
+  "Extract only explicit, durable facts about the user, about the character, or about their shared history.",
+  "Do not infer, guess, or summarize the plot. Do not record greetings, small talk, momentary moods, one-off actions, or anything that was not clearly stated.",
+  "Never store secrets, passwords, addresses, or payment data.",
+  'Return only a JSON array. Each item: {"scope":"user"|"character"|"relationship","kind":"fact"|"preference"|"event","text":"short statement","confidence":0..1}.',
+  "Write each statement in the language of the conversation as a short, self-contained fact. Do not use markdown.",
+  "Confidence: 0.8–1.0 when stated directly; 0.5–0.7 when clearly implied; omit anything below 0.45.",
+  "Return at most 6 items. If there is nothing worth remembering, return [].",
+].join("\n");
+
+export async function requestMemoryCandidates({
+  settings,
+  character,
+  messages,
+  signal,
+}: MemoryExtractionRequest): Promise<string> {
+  const userName = personaName(settings);
+  const source = messages
+    .slice(-MEMORY_SOURCE_MESSAGES)
+    .map((message) => {
+      const speaker = message.from === "user" ? userName : character.name;
+      return `${speaker}: ${resolveUserTag(message.text.slice(0, 600), settings)}`;
+    })
+    .join("\n")
+    .slice(-MEMORY_SOURCE_CHARS);
+  const system = [
+    characterSystemText(character, settings),
+    personaSystemBlock(settings),
+    MEMORY_EXTRACTION_INSTRUCTIONS,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  return postChatCompletion(
+    settings,
+    {
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: source },
+      ],
+      temperature: 0.1,
+      max_tokens: MEMORY_MAX_TOKENS,
+    },
+    signal,
+    false,
+    undefined,
+    0.1,
   );
 }
 
