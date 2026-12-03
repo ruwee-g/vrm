@@ -1,9 +1,38 @@
+import type { TranslationKey } from "./i18n";
+
 const TARGET_RATE = 16000;
 const DEFAULT_THRESHOLD = 0.006;
 const DEFAULT_SILENCE_MS = 900;
 const DEFAULT_WAIT_MS = 8000;
 const DEFAULT_MAX_MS = 15000;
 const EDGE_PAD_MS = 300;
+
+export type CaptureErrorCode =
+  | "permission"
+  | "missing"
+  | "busy"
+  | "failed"
+  | "noSpeech"
+  | "unavailable";
+
+export const CAPTURE_ERROR_KEYS: Record<CaptureErrorCode, TranslationKey> = {
+  permission: "speechError.capture.permission",
+  missing: "speechError.capture.missing",
+  busy: "speechError.capture.busy",
+  failed: "speechError.capture.failed",
+  noSpeech: "speechError.local.noSpeech",
+  unavailable: "speechError.local.unavailable",
+};
+
+export class SpeechCaptureError extends Error {
+  readonly code: CaptureErrorCode;
+
+  constructor(code: CaptureErrorCode, message: string) {
+    super(message);
+    this.name = "SpeechCaptureError";
+    this.code = code;
+  }
+}
 
 export type LocalCaptureStats = {
   sourceRate: number;
@@ -41,19 +70,17 @@ export function isLocalSpeechSupported(): boolean {
   );
 }
 
-function describeCaptureError(error: unknown): string {
+function captureErrorCode(error: unknown): CaptureErrorCode {
   const name = error instanceof DOMException ? error.name : "";
-  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-    return "Разрешите доступ к микрофону в настройках системы";
-  }
-  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-    return "Микрофон не найден";
-  }
-  if (name === "NotReadableError" || name === "TrackStartError") {
-    return "Микрофон занят другим приложением";
-  }
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") return "permission";
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") return "missing";
+  if (name === "NotReadableError" || name === "TrackStartError") return "busy";
+  return "failed";
+}
+
+function describeCaptureError(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
-  return "Не удалось записать речь";
+  return "Speech capture failed";
 }
 
 function resample(input: Float32Array, fromRate: number, toRate: number): Float32Array {
@@ -165,10 +192,18 @@ export class LocalMicRecorder {
 
   private async setup(options: RecorderOptions): Promise<void> {
     if (!isLocalSpeechSupported()) {
-      throw new Error("Локальная запись речи недоступна в этом окне");
+      throw new SpeechCaptureError(
+        "unavailable",
+        "Local speech capture is unavailable in this window",
+      );
     }
     const Constructor = audioContextConstructor();
-    if (!Constructor) throw new Error("Локальная запись речи недоступна в этом окне");
+    if (!Constructor) {
+      throw new SpeechCaptureError(
+        "unavailable",
+        "Local speech capture is unavailable in this window",
+      );
+    }
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -292,7 +327,7 @@ export class LocalMicRecorder {
   private fail(error: unknown): void {
     if (this.settled) return;
     this.settled = true;
-    this.rejectPromise?.(new Error(describeCaptureError(error)));
+    this.rejectPromise?.(new SpeechCaptureError(captureErrorCode(error), describeCaptureError(error)));
     this.cleanup();
   }
 

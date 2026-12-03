@@ -168,20 +168,20 @@ export const REACTIONS: Record<ReactionId, ReactionConfig> = {
 };
 
 export const REACTION_LABELS: Record<ReactionId, string> = {
-  happy: "Радость",
-  surprised: "Удивление",
-  sad: "Грусть",
-  angry: "Злость",
-  smug: "Ухмылка",
-  greeting: "Приветствие",
-  wave: "Машет",
-  peace: "Мир / победа",
-  show: "Показывает себя",
-  model: "Модельная поза",
-  spin: "Крутится",
-  shoot: "Выстрел",
-  think: "Задумчивость",
-  neutral: "Нейтрально",
+  happy: "Joy",
+  surprised: "Surprise",
+  sad: "Sadness",
+  angry: "Anger",
+  smug: "Smirk",
+  greeting: "Greeting",
+  wave: "Wave",
+  peace: "Peace / victory",
+  show: "Shows off",
+  model: "Model pose",
+  spin: "Spin",
+  shoot: "Finger gun",
+  think: "Thoughtful",
+  neutral: "Neutral",
 };
 
 const ALIASES: Record<string, ReactionId> = {
@@ -216,13 +216,13 @@ const ALIASES: Record<string, ReactionId> = {
   normal: "neutral",
 };
 
-export const REACTION_PROMPT_HINT = `В конце каждого ответа добавь отдельной строкой ровно один тег:
+export const REACTION_PROMPT_HINT = `At the end of every reply, add exactly one tag on its own line:
 [[reaction:${REACTION_IDS[0]}]]
 
-Допустимые значения:
+Allowed values:
 ${REACTION_IDS.map((id) => `${id} — ${REACTION_LABELS[id].toLowerCase()}`).join("\n")}
 
-Выбирай тег под тон фразы: радость, удивление, грусть, злость, ухмылка и задумчивость должны получать соответствующий тег. neutral ставь только для спокойных нейтральных реплик. Добавляй тег всегда, даже если он совпадает с предыдущим. После тега ничего не пиши. Тег не является частью видимого ответа.`;
+Choose the tag that matches the tone of the line: joy, surprise, sadness, anger, smugness, and thoughtfulness should each get the matching tag. Use neutral only for calm, neutral lines. Always add the tag, even if it matches the previous one. Write nothing after the tag. The tag is not part of the visible reply.`;
 
 export function normalizeReaction(value: string): ReactionId | null {
   const key = value.trim().toLowerCase();

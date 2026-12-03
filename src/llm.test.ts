@@ -47,16 +47,16 @@ describe("buildProactiveSystemText", () => {
     expect(text).toContain("Любишь читать книги.");
     expect(text).toContain("USER PROFILE");
     expect(text).toContain("Марк");
-    expect(text).toContain("1–2 предложения");
-    expect(text).toContain("Не пиши за пользователя");
+    expect(text).toContain("1–2 sentences");
+    expect(text).toContain("Do not write for the user");
     expect(text).toContain("reaction");
   });
 
   it("adds only the last sent bot message to follow-up, capped at 300 characters", () => {
     const text = promptFor("follow-up");
-    expect(text).toContain("Твоё последнее сообщение: «Давай поговорим о книгах.»");
-    expect(text).toContain("не ответил");
-    expect(text).toContain("не повторяй фразу дословно");
+    expect(text).toContain("Your last message: “Давай поговорим о книгах.”");
+    expect(text).toContain("has not replied");
+    expect(text).toContain("do not repeat your previous line verbatim");
     expect(text).not.toContain("Черновик");
 
     const longText = `${"а".repeat(300)}ХВОСТ_НЕ_ДОЛЖЕН_ПОПАСТЬ`;
@@ -66,23 +66,52 @@ describe("buildProactiveSystemText", () => {
       history: [{ id: "b3", text: longText, from: "bot" }],
       kind: "follow-up",
     });
-    expect(longPrompt).toContain(`«${"а".repeat(300)}»`);
+    expect(longPrompt).toContain(`“${"а".repeat(300)}”`);
     expect(longPrompt).not.toContain("ХВОСТ_НЕ_ДОЛЖЕН_ПОПАСТЬ");
   });
 
   it("adds the time of day to random replies even when realTime is disabled", () => {
     const text = promptFor("random", { ...character, realTime: false });
-    expect(text).toMatch(/Сейчас .+ по локальному времени \((ночь|утро|день|вечер)\)/);
-    expect(text).toContain("Придумай случайную, но внятную реплику");
-    expect(text).toContain("Не упоминай паузу");
+    expect(text).toMatch(/It is now .+ local time \((night|morning|afternoon|evening)\)/);
+    expect(text).toContain("Come up with a random but coherent line");
+    expect(text).toContain("Do not mention the pause");
   });
 
   it("keeps greeting free of time and history", () => {
     const text = promptFor("greeting");
-    expect(text).toContain("Поприветствуй его одной короткой фразой");
-    expect(text).not.toContain("по локальному времени");
-    expect(text).not.toContain("Твоё последнее сообщение");
-    expect(text).not.toContain("Краткое резюме");
+    expect(text).toContain("Greet them with one short line");
+    expect(text).not.toContain("local time");
+    expect(text).not.toContain("Your last message");
+    expect(text).not.toContain("Summary of the earlier part");
+  });
+
+  it("uses English scaffolding with English character data", () => {
+    const englishCharacter: Character = {
+      id: "char-2",
+      name: "Ann",
+      systemPrompt: "You are Ann, calm and kind.",
+      prompt: "You love reading books.",
+      examples: "",
+      modelId: "model-1",
+      realTime: true,
+    };
+    const englishSettings = {
+      ...DEFAULT_SETTINGS,
+      persona: { name: "Mark", description: "Likes coffee" },
+    };
+    const englishHistory: ChatMessage[] = [
+      { id: "u1", text: "Hello", from: "user" },
+      { id: "b1", text: "Let's talk about books.", from: "bot" },
+    ];
+    for (const kind of ["follow-up", "random", "greeting"] as const) {
+      const text = buildProactiveSystemText({
+        settings: englishSettings,
+        character: englishCharacter,
+        history: englishHistory,
+        kind,
+      });
+      expect(text).not.toMatch(/[А-Яа-яЁё]/);
+    }
   });
 });
 

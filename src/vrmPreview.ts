@@ -6,6 +6,15 @@ const PREVIEW_WIDTH = 180;
 const PREVIEW_HEIGHT = 320;
 const PREVIEW_FOV = 24;
 
+export class VrmPreviewError extends Error {
+  readonly code = "invalidVrm";
+
+  constructor() {
+    super("Not a VRM model");
+    this.name = "VrmPreviewError";
+  }
+}
+
 let renderer: THREE.WebGLRenderer | null = null;
 let loader: GLTFLoader | null = null;
 let queue: Promise<unknown> = Promise.resolve();
@@ -37,7 +46,7 @@ async function renderPreview(buffer: ArrayBuffer): Promise<string> {
   });
   const vrm = gltf.userData.vrm as VRM | undefined;
   if (!vrm) {
-    throw new Error("Файл не является VRM-моделью");
+    throw new VrmPreviewError();
   }
 
   const scene = new THREE.Scene();

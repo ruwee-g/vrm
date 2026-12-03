@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_PRERELEASE } from "./channel";
+import type { UiLanguage } from "./i18n";
 import type { NavbarButtonId } from "./navbarButtons";
 import type { TtsModelId } from "./ttsModels";
 
@@ -131,6 +132,7 @@ export type AppSettings = {
   hiddenNavbarButtons?: NavbarButtonId[];
   viewMode: ViewMode;
   theme: Theme;
+  uiLanguage?: UiLanguage;
   manualMusic?: boolean;
   systemAudioDance?: boolean;
   launchAtLogin: boolean;
@@ -356,6 +358,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hiddenNavbarButtons: [],
   viewMode: "default",
   theme: "light",
+  uiLanguage: "en",
   manualMusic: false,
   systemAudioDance: false,
   launchAtLogin: false,

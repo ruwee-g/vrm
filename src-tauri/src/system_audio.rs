@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
+
 pub const SYSTEM_AUDIO_EVENT: &str = "system-audio-chunk";
 const SAMPLE_RATE: i32 = 24_000;
 const CHUNK_SAMPLES: usize = 2_400; // 100 ms at 24 kHz
@@ -44,7 +45,7 @@ struct AudioHandler {
 fn decode_sample_buffer(sample: &CMSampleBuffer) -> Result<Vec<f32>, String> {
     let list = sample
         .audio_buffer_list()
-        .map_err(|error| format!("Не удалось прочитать аудиобуфер: {error}"))?;
+        .map_err(|error| tr!("Couldn't read the audio buffer: {error}", "Не удалось прочитать аудиобуфер: {error}"))?;
 
     let channels: Vec<Vec<f32>> = list
         .iter()
@@ -138,7 +139,7 @@ pub fn start_system_audio(
         .displays()
         .into_iter()
         .next()
-        .ok_or_else(|| "Дисплей не найден".to_string())?;
+        .ok_or_else(|| tr!("Display not found", "Дисплей не найден"))?;
 
     let filter = SCContentFilter::create()
         .with_display(&display)

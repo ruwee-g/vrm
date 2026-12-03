@@ -8,6 +8,18 @@ import type {
   GroupResponseLength,
 } from "./store";
 
+export type LlmErrorCode = "missingConfig" | "cancelled" | "emptyResponse";
+
+export class LlmError extends Error {
+  readonly code: LlmErrorCode;
+
+  constructor(code: LlmErrorCode, message: string) {
+    super(message);
+    this.name = "LlmError";
+    this.code = code;
+  }
+}
+
 const MAX_RECENT_MESSAGES = 24;
 const MAX_RECENT_CHARS = 12000;
 const SUMMARY_MAX_CHARS = 1800;
@@ -112,25 +124,25 @@ function groupFormatHint(settings: AppSettings): string {
   const { responseLength, reactions } = groupConfig(settings);
   const lengthHint =
     responseLength === "short"
-      ? "Отвечай коротко: по 1–2 предложения на персонажа."
+      ? "Keep it short: 1–2 sentences per character."
       : responseLength === "detailed"
-        ? "Отвечай подробно: по 3–5 предложений на персонажа."
-        : "Отвечай в меру подробно, по 2–3 предложения на персонажа.";
+        ? "Be detailed: 3–5 sentences per character."
+        : "Use moderate detail: 2–3 sentences per character.";
   const reactionHint = reactions
-    ? `В конце каждой секции отдельной строкой ровно один тег [[reaction:...]]. Допустимые значения: ${REACTION_IDS.map((id) => `${id} (${REACTION_LABELS[id].toLowerCase()})`).join(", ")}. Выбирай тег под тон фразы, neutral — только для спокойных нейтральных реплик. Добавляй тег всегда. После тега ничего не пиши.`
-    : "Не добавляй reaction-теги.";
+    ? `At the end of each section, add exactly one tag on its own line: [[reaction:...]]. Allowed values: ${REACTION_IDS.map((id) => `${id} (${REACTION_LABELS[id].toLowerCase()})`).join(", ")}. Choose the tag that matches the tone; use neutral only for calm, neutral lines. Always add a tag. Write nothing after the tag.`
+    : "Do not add reaction tags.";
   const hiddenHint = reactions
-    ? "Метки и теги не являются частью видимого ответа."
-    : "Метки не являются частью видимого ответа.";
-  return `Отвечай строго в формате:
+    ? "Speaker labels and tags are not part of the visible reply."
+    : "Speaker labels are not part of the visible reply.";
+  return `Respond strictly in this format:
 
 [[speaker:0]]
-реплика первого персонажа${reactions ? "\n[[reaction:happy]]" : ""}
+first character's line${reactions ? "\n[[reaction:happy]]" : ""}
 
 [[speaker:1]]
-реплика второго персонажа${reactions ? "\n[[reaction:neutral]]" : ""}
+second character's line${reactions ? "\n[[reaction:neutral]]" : ""}
 
-Выведи ровно две реплики — по одной от каждого персонажа, в любом порядке. Каждая секция начинается с метки [[speaker:0]] или [[speaker:1]]. ${lengthHint} ${reactionHint} ${hiddenHint}`;
+Output exactly two replies — one from each character, in any order. Each section starts with the label [[speaker:0]] or [[speaker:1]]. ${lengthHint} ${reactionHint} ${hiddenHint}`;
 }
 
 function stripReasoning(content: string, keepReactions = true): string {
@@ -149,7 +161,7 @@ function extractKeywords(text: string): string[] {
 }
 
 function formatSnippet(message: ChatMessage, settings: AppSettings): string {
-  const speaker = message.from === "user" ? personaName(settings) : "Персонаж";
+  const speaker = message.from === "user" ? personaName(settings) : "Character";
   return `${speaker}: ${resolveUserTag(
     message.text.slice(0, SNIPPET_MAX_CHARS),
     settings,
@@ -235,20 +247,20 @@ function characterSystemText(character: Character, settings: AppSettings): strin
 
 function localTimeSystemBlock(): string {
   const now = new Date();
-  const date = now.toLocaleDateString("ru-RU", {
+  const date = now.toLocaleDateString("en-US", {
     weekday: "long",
     day: "numeric",
     month: "long",
     year: "numeric",
   });
-  const time = now.toLocaleTimeString("ru-RU", {
+  const time = now.toLocaleTimeString("en-US", {
     hour: "2-digit",
     minute: "2-digit",
   });
   const hour = now.getHours();
   const period =
-    hour < 5 ? "ночь" : hour < 12 ? "утро" : hour < 17 ? "день" : hour < 22 ? "вечер" : "ночь";
-  return `Сейчас ${date}, ${time} по локальному времени (${period}).`;
+    hour < 5 ? "night" : hour < 12 ? "morning" : hour < 17 ? "afternoon" : hour < 22 ? "evening" : "night";
+  return `It is now ${date}, ${time} local time (${period}).`;
 }
 
 function realTimeSystemBlock(character: Character): string {
@@ -382,12 +394,12 @@ async function requestViaApi(
   const baseUrl = api?.baseUrl?.trim() ?? "";
   const model = api?.model?.trim() ?? "";
   if (!baseUrl || !model) {
-    throw new Error("Укажите Base URL и модель API в настройках");
+    throw new LlmError("missingConfig", "Set the API Base URL and model in settings");
   }
-  if (signal.aborted) throw new Error("Запрос отменён");
+  if (signal.aborted) throw new LlmError("cancelled", "Request cancelled");
   let onAbort: (() => void) | null = null;
   const cancelled = new Promise<never>((_, reject) => {
-    onAbort = () => reject(new Error("Запрос отменён"));
+    onAbort = () => reject(new LlmError("cancelled", "Request cancelled"));
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
   });
@@ -400,7 +412,7 @@ async function requestViaApi(
       }),
       cancelled,
     ]);
-    if (signal.aborted) throw new Error("Запрос отменён");
+    if (signal.aborted) throw new LlmError("cancelled", "Request cancelled");
     return content;
   } finally {
     if (onAbort) signal.removeEventListener("abort", onAbort);
@@ -422,7 +434,7 @@ async function postChatCompletion(
     content = await fetchChatCompletion(settings, body, signal, onDelta);
   }
   const text = stripReasoning(content, keepReactions);
-  if (!text) throw new Error("Модель вернула пустой ответ");
+  if (!text) throw new LlmError("emptyResponse", "The model returned an empty response");
   return text;
 }
 
@@ -503,12 +515,12 @@ export async function requestChatReply({
 
   if (summary?.trim()) {
     systemParts.push(
-      `Краткое резюме более ранней части беседы:\n${summary.trim().slice(0, SUMMARY_MAX_CHARS)}`,
+      `Summary of the earlier part of the conversation:\n${summary.trim().slice(0, SUMMARY_MAX_CHARS)}`,
     );
   }
   if (snippets.length) {
     systemParts.push(
-      `Выдержки из более старых сообщений, которые могут пригодиться:\n${snippets
+      `Excerpts from older messages that may be relevant:\n${snippets
         .map((snippet) => `- ${snippet}`)
         .join("\n")}`,
     );
@@ -538,18 +550,18 @@ export async function requestChatReply({
 }
 
 const PROACTIVE_COMMON_RULES = [
-  "Выведи только одну короткую реплику от лица персонажа, 1–2 предложения.",
-  "Не пиши за пользователя, не добавляй narration, описаний действий, мимики или мыслей.",
-  "Не говори, что ты ИИ или ассистент, и не объясняй произошедшее.",
+  "Output only one short line in the character's voice, 1–2 sentences.",
+  "Do not write for the user and do not add narration, action descriptions, facial expressions, or thoughts.",
+  "Do not say you are an AI or assistant, and do not explain what happened.",
 ].join(" ");
 
 const PROACTIVE_KIND_HINTS: Record<ProactiveReplyKind, string> = {
   "follow-up":
-    "Пользователь не ответил. Мягко напомни о себе или продолжи свою мысль. Не отвечай на старые реплики пользователя, не выдумывай его слова, не повторяй фразу дословно.",
+    "The user has not replied. Gently remind them of yourself or continue your own thought. Do not respond to older user messages, do not invent their words, and do not repeat your previous line verbatim.",
   random:
-    "Придумай случайную, но внятную реплику: чем сейчас занята, как проходит день, какая мысль пришла в голову. Не упоминай паузу, отсутствие ответа и историю беседы.",
+    "Come up with a random but coherent line: what you are doing right now, how your day is going, or a thought that just crossed your mind. Do not mention the pause, the lack of a reply, or the conversation history.",
   greeting:
-    "Пользователь вернулся. Поприветствуй его одной короткой фразой, естественно и по-свойски, без выговора и отсылок к прошлому.",
+    "The user is back. Greet them with one short line, naturally and casually, without reproach or references to the past.",
 };
 
 export function buildProactiveSystemText({
@@ -571,7 +583,7 @@ export function buildProactiveSystemText({
       .reverse()
       .find((message) => message.from === "bot" && !message.pending);
     if (lastBotMessage) {
-      systemParts.push(`Твоё последнее сообщение: «${lastBotMessage.text.slice(0, 300)}»`);
+      systemParts.push(`Your last message: “${lastBotMessage.text.slice(0, 300)}”`);
     }
   } else if (kind === "random") {
     systemParts.push(localTimeSystemBlock());
@@ -626,7 +638,7 @@ export async function requestChatSummary({
   const system = [
     characterSystemText(character, settings),
     personaSystemBlock(settings),
-    "Сделай краткое резюме диалога: ключевые факты, темы, имена и договорённости. Не отвечай на реплики, не добавляй reaction-теги, пиши только резюме.",
+    "Summarize the conversation briefly: key facts, topics, names, and agreements. Do not reply to any messages, do not add reaction tags, and write only the summary.",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -652,7 +664,7 @@ function groupCharacterDescription(
   settings: AppSettings,
 ): string {
   const details = characterSystemText(character, settings);
-  return `Персонаж ${index} — ${character.name}${details ? `. ${details}` : "."}`;
+  return `Character ${index} — ${character.name}${details ? `. ${details}` : "."}`;
 }
 
 function groupSystemParts(
@@ -661,7 +673,7 @@ function groupSystemParts(
 ): string[] {
   const [first, second] = characters;
   const parts = [
-    "Ты ведёшь общую беседу от лица двух персонажей и пользователя. Отвечай только от лица персонажей, не пиши за пользователя.",
+    "You are running a shared conversation between two characters and the user. Speak only as the characters; never write for the user.",
   ];
   const personaBlock = personaSystemBlock(settings);
   if (personaBlock) parts.push(personaBlock);
@@ -670,7 +682,7 @@ function groupSystemParts(
     groupCharacterDescription(second, 1, settings),
   );
   const rules = resolveUserTag(groupConfig(settings).rules, settings);
-  if (rules) parts.push(`Правила беседы:\n${rules}`);
+  if (rules) parts.push(`Conversation rules:\n${rules}`);
   return parts;
 }
 
@@ -720,12 +732,12 @@ export async function requestGroupChatReply({
 
   if (summary?.trim()) {
     systemParts.push(
-      `Краткое резюме более ранней части беседы:\n${summary.trim().slice(0, SUMMARY_MAX_CHARS)}`,
+      `Summary of the earlier part of the conversation:\n${summary.trim().slice(0, SUMMARY_MAX_CHARS)}`,
     );
   }
   if (snippets.length) {
     systemParts.push(
-      `Выдержки из более старых сообщений, которые могут пригодиться:\n${snippets
+      `Excerpts from older messages that may be relevant:\n${snippets
         .map((snippet) => `- ${snippet}`)
         .join("\n")}`,
     );
@@ -769,14 +781,14 @@ export async function requestGroupChatSummary({
         settings,
       );
       if (message.from === "user") return `${userName}: ${text}`;
-      const name = characters.find((item) => item.id === message.speakerId)?.name ?? "Персонаж";
+      const name = characters.find((item) => item.id === message.speakerId)?.name ?? "Character";
       return `${name}: ${text}`;
     })
     .join("\n")
     .slice(-SUMMARY_SOURCE_CHARS);
   const system = [
     ...groupSystemParts(characters, settings),
-    "Сделай краткое резюме беседы: ключевые факты, темы, имена и договорённости. Не отвечай на реплики, не добавляй метки speaker и reaction-теги, пиши только резюме.",
+    "Summarize the conversation briefly: key facts, topics, names, and agreements. Do not reply to any messages, do not add speaker labels or reaction tags, and write only the summary.",
   ].join("\n\n");
 
   return postChatCompletion(

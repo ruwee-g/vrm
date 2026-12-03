@@ -278,30 +278,31 @@ describe("ttsVoiceOptions", () => {
 describe("tts statuses", () => {
   it("reports download state", () => {
     expect(ttsDownloadBadge({ installed: true, partial: false })).toEqual({
-      label: "скачана",
+      labelKey: "settings.tts.badge.installed",
       tone: "success",
     });
     expect(ttsDownloadBadge({ installed: false, partial: true })).toEqual({
-      label: "повреждена",
+      labelKey: "settings.tts.badge.damaged",
       tone: "error",
     });
     expect(ttsDownloadBadge({ installed: false, partial: false })).toEqual({
-      label: "не скачана",
+      labelKey: "settings.tts.badge.notDownloaded",
       tone: "muted",
     });
     expect(ttsDownloadBadge({ installed: false, partial: false, downloadPercent: 42 })).toEqual({
-      label: "загружается 42%",
+      labelKey: "settings.tts.badge.downloading",
+      vars: { percent: 42 },
       tone: "info",
     });
   });
 
   it("reports option availability", () => {
     expect(ttsOptionBadge({ supported: false, installed: true })).toEqual({
-      label: "модель не поддерживает",
+      labelKey: "settings.tts.badge.unsupported",
       tone: "muted",
     });
     expect(ttsOptionBadge({ supported: true, installed: false })).toEqual({
-      label: "недоступно: скачайте модель",
+      labelKey: "settings.tts.badge.unavailable",
       tone: "warning",
     });
     expect(ttsOptionBadge({ supported: true, installed: true, note: "игнорируется" })).toEqual({
@@ -309,7 +310,7 @@ describe("tts statuses", () => {
       tone: "warning",
     });
     expect(ttsOptionBadge({ supported: true, installed: true })).toEqual({
-      label: "доступно",
+      labelKey: "settings.tts.badge.available",
       tone: "success",
     });
   });

@@ -11,6 +11,15 @@ export type UpdateInfo = {
 
 type UpdateListener = (info: UpdateInfo | null) => void;
 
+export class UpdateError extends Error {
+  readonly code = "unavailable";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "UpdateError";
+  }
+}
+
 const UPDATE_EVENT = "vrm:update-state";
 
 let currentInfo: UpdateInfo | null = null;
@@ -73,7 +82,7 @@ export async function checkForUpdates(): Promise<UpdateInfo | null> {
 export async function installAvailableUpdate(): Promise<void> {
   if (!currentUpdate) {
     const update = await check({ timeout: 10000 });
-    if (!update) throw new Error("Обновление больше недоступно");
+    if (!update) throw new UpdateError("Update is no longer available");
     currentUpdate = update;
     currentInfo = toInfo(update);
   }

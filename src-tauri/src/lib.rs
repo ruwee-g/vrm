@@ -1,6 +1,4 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-mod system_audio;
-
 use futures_util::StreamExt;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -13,10 +11,42 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Current interface language. Initialised from `settings.json` on startup and
+/// updated whenever the user changes it, so backend messages follow the UI.
+static UI_LANGUAGE: RwLock<Option<String>> = RwLock::new(None);
+
+pub(crate) fn set_ui_language(language: &str) {
+    if let Ok(mut guard) = UI_LANGUAGE.write() {
+        *guard = Some(language.to_string());
+    }
+}
+
+pub(crate) fn ui_language_is_ru() -> bool {
+    UI_LANGUAGE
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .map(|language| language == "ru")
+        .unwrap_or(false)
+}
+
+/// Pick the English or Russian wording for a backend message.
+macro_rules! tr {
+    ($en:literal, $ru:literal $(, $arg:expr)* $(,)?) => {
+        if $crate::ui_language_is_ru() {
+            format!($ru $(, $arg)*)
+        } else {
+            format!($en $(, $arg)*)
+        }
+    };
+}
+
+mod system_audio;
 
 const SETTINGS_FILE: &str = "settings.json";
 const CHARACTERS_FILE: &str = "characters.json";
@@ -445,6 +475,8 @@ struct AppSettings {
     view_mode: ViewMode,
     #[serde(default = "default_theme")]
     theme: String,
+    #[serde(default = "default_legacy_ui_language")]
+    ui_language: String,
     #[serde(default)]
     manual_music: bool,
     #[serde(default)]
@@ -497,6 +529,13 @@ fn default_theme() -> String {
     "light".to_string()
 }
 
+/// Settings written before localization existed have no `uiLanguage` field.
+/// Those installs keep the Russian interface they already had, while a fresh
+/// install gets the English default from `AppSettings::default()`.
+fn default_legacy_ui_language() -> String {
+    "ru".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -514,6 +553,7 @@ impl Default for AppSettings {
             hidden_navbar_buttons: Vec::new(),
             view_mode: ViewMode::default(),
             theme: default_theme(),
+            ui_language: "en".to_string(),
             manual_music: false,
             system_audio_dance: false,
             launch_at_login: false,
@@ -747,7 +787,7 @@ impl Default for Character {
     fn default() -> Self {
         Self {
             id: DEFAULT_CHARACTER_ID.to_string(),
-            name: "Персонаж".to_string(),
+            name: tr!("Character", "Персонаж"),
             system_prompt: default_system_prompt(),
             prompt: String::new(),
             examples: String::new(),
@@ -1002,7 +1042,7 @@ fn prerelease_resources_dir(app: &AppHandle) -> Result<PathBuf, String> {
             return Ok(candidate);
         }
     }
-    Err("Не найдены ресурсы пре-релиза".to_string())
+    Err(tr!("Pre-release resources were not found", "Не найдены ресурсы пре-релиза"))
 }
 
 fn json_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
@@ -1094,16 +1134,16 @@ fn safe_avatar_file_name(character_id: &str, extension: &str) -> String {
 fn parse_avatar_data_url(data_url: &str) -> Result<(String, Vec<u8>), String> {
     let rest = data_url
         .strip_prefix("data:")
-        .ok_or_else(|| "Некорректный формат аватара".to_string())?;
+        .ok_or_else(|| tr!("Invalid avatar format", "Некорректный формат аватара"))?;
     let (mime, payload) = rest
         .split_once(";base64,")
-        .ok_or_else(|| "Некорректный формат аватара".to_string())?;
+        .ok_or_else(|| tr!("Invalid avatar format", "Некорректный формат аватара"))?;
     let extension = avatar_extension(mime)
-        .ok_or_else(|| "Неподдерживаемый формат аватара".to_string())?;
+        .ok_or_else(|| tr!("Unsupported avatar format", "Неподдерживаемый формат аватара"))?;
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, payload)
         .map_err(|error| error.to_string())?;
     if bytes.is_empty() {
-        return Err("Пустой файл аватара".to_string());
+        return Err(tr!("Empty avatar file", "Пустой файл аватара"));
     }
     Ok((extension.to_string(), bytes))
 }
@@ -1121,7 +1161,7 @@ fn write_avatar_bytes(
     fs::write(&path, bytes).map_err(|error| error.to_string())?;
     let written = fs::read(&path).map_err(|error| error.to_string())?;
     if written != bytes {
-        return Err("Не удалось проверить файл аватара".to_string());
+        return Err(tr!("Couldn't validate the avatar file", "Не удалось проверить файл аватара"));
     }
     Ok(file_name)
 }
@@ -1185,7 +1225,7 @@ fn safe_screenshot_file_name(file_name: &str) -> Result<String, String> {
         })
         .collect();
     if safe.is_empty() || safe == "." || safe.contains("..") {
-        return Err("Некорректное имя файла снимка".to_string());
+        return Err(tr!("Invalid screenshot file name", "Некорректное имя файла снимка"));
     }
     Ok(safe)
 }
@@ -1203,12 +1243,11 @@ fn capture_screen() -> Result<String, String> {
         .arg("png")
         .arg(&tmp)
         .output()
-        .map_err(|error| format!("Не удалось сделать снимок экрана: {error}"))?;
+        .map_err(|error| tr!("Couldn't take a screenshot: {error}", "Не удалось сделать снимок экрана: {error}"))?;
     if !output.status.success() {
         let _ = fs::remove_file(&tmp);
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!(
-            "Не удалось сделать снимок экрана: {}",
+        return Err(tr!("Couldn't take a screenshot: {}", "Не удалось сделать снимок экрана: {}",
             if detail.is_empty() {
                 output.status.to_string()
             } else {
@@ -1247,7 +1286,7 @@ fn open_chat_image(app: AppHandle, file_name: String) -> Result<(), String> {
     let safe = safe_screenshot_file_name(&file_name)?;
     let path = screenshots_dir(&app)?.join(safe);
     if !path.exists() {
-        return Err("Файл снимка не найден".to_string());
+        return Err(tr!("Screenshot file not found", "Файл снимка не найден"));
     }
     Command::new("open")
         .arg(&path)
@@ -1314,7 +1353,7 @@ fn crispasr_runtime_dir(app: &AppHandle) -> Result<PathBuf, String> {
         }
     }
 
-    Err("Встроенный CrispASR не найден".to_string())
+    Err(tr!("Bundled CrispASR not found", "Встроенный CrispASR не найден"))
 }
 
 fn safe_file_name(name: &str) -> String {
@@ -1463,9 +1502,14 @@ fn sync_autostart(app: &AppHandle, enabled: bool) {
 #[tauri::command]
 fn write_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
     if settings.tts.port == settings.port || settings.tts.port == settings.speech.stt_port {
-        return Err("TTS-порт должен отличаться от портов LLM и STT".to_string());
+        return Err(tr!(
+            "The TTS port must differ from the LLM and STT ports",
+            "TTS-порт должен отличаться от портов LLM и STT"
+        ));
     }
     write_json(&app, SETTINGS_FILE, &settings)?;
+    set_ui_language(&settings.ui_language);
+    let _ = app.emit("ui-language-changed", settings.ui_language.clone());
     #[cfg(desktop)]
     sync_autostart(&app, settings.launch_at_login);
     Ok(())
@@ -1480,10 +1524,10 @@ async fn api_chat_completion(
 ) -> Result<String, String> {
     let base = base_url.trim().trim_end_matches('/');
     if base.is_empty() {
-        return Err("Не указан Base URL API".to_string());
+        return Err(tr!("API Base URL is not set", "Не указан Base URL API"));
     }
     if model.trim().is_empty() {
-        return Err("Не указана модель API".to_string());
+        return Err(tr!("API model is not set", "Не указана модель API"));
     }
 
     let client = reqwest::Client::builder()
@@ -1512,7 +1556,7 @@ async fn api_chat_completion(
         .json(&payload)
         .send()
         .await
-        .map_err(|error| format!("Ошибка запроса к API: {error}"))?;
+        .map_err(|error| tr!("API request failed: {error}", "Ошибка запроса к API: {error}"))?;
     if !response.status().is_success() {
         let status = response.status();
         let raw = response.text().await.unwrap_or_default();
@@ -1523,7 +1567,7 @@ async fn api_chat_completion(
     let data: serde_json::Value = response
         .json()
         .await
-        .map_err(|error| format!("Не удалось разобрать ответ API: {error}"))?;
+        .map_err(|error| tr!("Couldn't parse the API response: {error}", "Не удалось разобрать ответ API: {error}"))?;
     if let Some(message) = data
         .get("error")
         .and_then(|error| error.get("message"))
@@ -1546,7 +1590,7 @@ async fn api_chat_completion(
 async fn api_list_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
     let base = base_url.trim().trim_end_matches('/');
     if base.is_empty() {
-        return Err("Не указан Base URL API".to_string());
+        return Err(tr!("API Base URL is not set", "Не указан Base URL API"));
     }
 
     let client = reqwest::Client::builder()
@@ -1561,7 +1605,7 @@ async fn api_list_models(base_url: String, api_key: String) -> Result<Vec<String
     let response = request
         .send()
         .await
-        .map_err(|error| format!("Ошибка запроса к API: {error}"))?;
+        .map_err(|error| tr!("API request failed: {error}", "Ошибка запроса к API: {error}"))?;
     if !response.status().is_success() {
         let status = response.status();
         let raw = response.text().await.unwrap_or_default();
@@ -1572,7 +1616,7 @@ async fn api_list_models(base_url: String, api_key: String) -> Result<Vec<String
     let data: serde_json::Value = response
         .json()
         .await
-        .map_err(|error| format!("Не удалось разобрать список моделей: {error}"))?;
+        .map_err(|error| tr!("Couldn't parse the model list: {error}", "Не удалось разобрать список моделей: {error}"))?;
     if let Some(message) = data
         .get("error")
         .and_then(|error| error.get("message"))
@@ -1609,12 +1653,28 @@ fn write_layout_settings(
 #[tauri::command]
 fn write_theme(app: AppHandle, theme: String) -> Result<(), String> {
     if theme != "light" && theme != "dark" {
-        return Err("Недопустимая тема".to_string());
+        return Err(tr!("Invalid theme", "Недопустимая тема"));
     }
     let mut settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
     settings.theme = theme.clone();
     write_json(&app, SETTINGS_FILE, &settings)?;
     let _ = app.emit("theme-changed", theme);
+    Ok(())
+}
+
+#[tauri::command]
+fn write_ui_language(app: AppHandle, language: String) -> Result<(), String> {
+    if language != "en" && language != "ru" {
+        return Err(tr!(
+            "Invalid interface language",
+            "Недопустимый язык интерфейса"
+        ));
+    }
+    let mut settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
+    settings.ui_language = language.clone();
+    write_json(&app, SETTINGS_FILE, &settings)?;
+    set_ui_language(&language);
+    let _ = app.emit("ui-language-changed", language);
     Ok(())
 }
 
@@ -1719,7 +1779,7 @@ fn read_characters(app: AppHandle) -> Result<Vec<Character>, String> {
 #[tauri::command]
 fn write_characters(app: AppHandle, characters: Vec<Character>) -> Result<(), String> {
     if characters.is_empty() {
-        return Err("Нужен хотя бы один персонаж".to_string());
+        return Err(tr!("At least one character is required", "Нужен хотя бы один персонаж"));
     }
 
     let previous = read_json::<Vec<StoredCharacter>>(&app, CHARACTERS_FILE, Vec::new())?;
@@ -1947,7 +2007,7 @@ fn save_background(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<Backg
 fn read_background(app: AppHandle, file_name: String) -> Result<Vec<u8>, String> {
     let safe_name = safe_background_file_name(&file_name);
     if safe_name != file_name {
-        return Err("Недопустимое имя файла фона".to_string());
+        return Err(tr!("Invalid background file name", "Недопустимое имя файла фона"));
     }
     fs::read(backgrounds_dir(&app)?.join(safe_name)).map_err(|error| error.to_string())
 }
@@ -1960,7 +2020,7 @@ fn rename_background(app: AppHandle, id: String, name: String) -> Result<String,
         .items
         .iter_mut()
         .find(|item| item.id == id)
-        .ok_or_else(|| "Фон не найден".to_string())?;
+        .ok_or_else(|| tr!("Background not found", "Фон не найден"))?;
     item.name = name.trim().to_string();
     let next = item.name.clone();
     write_json(&app, BACKGROUNDS_FILE, &library)?;
@@ -1975,7 +2035,7 @@ fn delete_background(app: AppHandle, id: String) -> Result<(), String> {
         .items
         .iter()
         .position(|item| item.id == id)
-        .ok_or_else(|| "Фон не найден".to_string())?;
+        .ok_or_else(|| tr!("Background not found", "Фон не найден"))?;
     let item = library.items.remove(index);
     let _ = fs::remove_file(backgrounds_dir(&app)?.join(&item.file_name));
     write_json(&app, BACKGROUNDS_FILE, &library)?;
@@ -2226,28 +2286,28 @@ fn start_model(
 ) -> Result<ModelStatus, String> {
     let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
     if settings.gguf_path.is_empty() {
-        return Err("Выберите файл GGUF".to_string());
+        return Err(tr!("Select a GGUF file", "Выберите файл GGUF"));
     }
     if !Path::new(&settings.gguf_path).is_file() {
-        return Err("Файл GGUF не найден".to_string());
+        return Err(tr!("GGUF file not found", "Файл GGUF не найден"));
     }
     if !Path::new(&settings.runner_path).is_file() {
-        return Err("llama-server не найден".to_string());
+        return Err(tr!("llama-server not found", "llama-server не найден"));
     }
     if settings.port == 0 {
-        return Err("Укажите корректный порт".to_string());
+        return Err(tr!("Enter a valid port", "Укажите корректный порт"));
     }
     if settings.local_vision {
         if settings.mmproj_path.trim().is_empty() {
-            return Err("Выберите файл mmproj для поддержки изображений".to_string());
+            return Err(tr!("Select an mmproj file for image support", "Выберите файл mmproj для поддержки изображений"));
         }
         if !Path::new(&settings.mmproj_path).is_file() {
-            return Err("Файл mmproj не найден".to_string());
+            return Err(tr!("mmproj file not found", "Файл mmproj не найден"));
         }
     }
 
     kill_model_child(&app, state.inner())?;
-    set_model_status(state.inner(), "loading", "Загрузка модели…".to_string())?;
+    set_model_status(state.inner(), "loading", tr!("Loading model…", "Загрузка модели…"))?;
 
     let runner = PathBuf::from(&settings.runner_path);
     let working_dir = runner.parent().unwrap_or_else(|| Path::new("."));
@@ -2309,10 +2369,10 @@ fn start_model(
         set_model_status(
             state.inner(),
             "error",
-            format!("Не удалось запустить llama-server: {error}"),
+            tr!("Couldn't start llama-server: {error}", "Не удалось запустить llama-server: {error}"),
         )
         .ok();
-        format!("Не удалось запустить llama-server: {error}")
+        tr!("Couldn't start llama-server: {error}", "Не удалось запустить llama-server: {error}")
     })?;
     let pid = child.id();
     {
@@ -2337,7 +2397,7 @@ fn start_model(
                 if let Ok(Some(code)) = child.try_wait() {
                     process.child = None;
                     process.status = "error".to_string();
-                    process.message = format!("Процесс завершился ({code}). {}", log_tail(&log_path));
+                    process.message = tr!("Process exited ({code}). {}", "Процесс завершился ({code}). {}", log_tail(&log_path));
                     remove_model_pid(&app);
                     return Ok(process.status());
                 }
@@ -2347,14 +2407,14 @@ fn start_model(
         if TcpStream::connect(("127.0.0.1", settings.port)).is_ok() {
             let mut process = state.lock().map_err(|error| error.to_string())?;
             process.status = "loaded".to_string();
-            process.message = format!("Модель загружена на порту {}", settings.port);
+            process.message = tr!("Model loaded on port {}", "Модель загружена на порту {}", settings.port);
             return Ok(process.status());
         }
 
         if Instant::now() >= deadline {
             let mut process = state.lock().map_err(|error| error.to_string())?;
             process.status = "error".to_string();
-            process.message = format!("Таймаут загрузки. {}", log_tail(&log_path));
+            process.message = tr!("Load timeout. {}", "Таймаут загрузки. {}", log_tail(&log_path));
             return Ok(process.status());
         }
 
@@ -2375,7 +2435,7 @@ fn model_status(app: AppHandle, state: State<'_, Mutex<ModelProcess>>) -> Result
         if let Ok(Some(code)) = child.try_wait() {
             process.child = None;
             process.status = "error".to_string();
-            process.message = format!("Процесс завершился ({code}). Проверьте лог.");
+            process.message = tr!("Process exited ({code}). Check the log.", "Процесс завершился ({code}). Проверьте лог.");
             remove_model_pid(&app);
         }
     }
@@ -2384,7 +2444,7 @@ fn model_status(app: AppHandle, state: State<'_, Mutex<ModelProcess>>) -> Result
     if process.status != "loaded" && port_open(settings.port) {
         if let Some(pid) = llama_listener_pid(settings.port) {
             process.status = "loaded".to_string();
-            process.message = format!("Модель уже запущена на порту {}", settings.port);
+            process.message = tr!("Model is already running on port {}", "Модель уже запущена на порту {}", settings.port);
             write_json(
                 &app,
                 MODEL_PID_FILE,
@@ -2551,7 +2611,7 @@ fn speech_runtime_info(app: AppHandle) -> Result<SpeechRuntimeInfo, String> {
 #[tauri::command]
 async fn download_speech_model(app: AppHandle, quant: SpeechQuant) -> Result<String, String> {
     if SPEECH_DOWNLOAD_ACTIVE.load(Ordering::SeqCst) {
-        return Err("Загрузка модели уже идёт".to_string());
+        return Err(tr!("A model download is already in progress", "Загрузка модели уже идёт"));
     }
     SPEECH_DOWNLOAD_ACTIVE.store(true, Ordering::SeqCst);
     SPEECH_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
@@ -2582,8 +2642,7 @@ async fn download_speech_model(app: AppHandle, quant: SpeechQuant) -> Result<Str
 
         if let Some(content_length) = response.content_length() {
             if content_length != expected {
-                return Err(format!(
-                    "HF вернул размер {} байт, ожидалось {}",
+                return Err(tr!("HF returned {} bytes, expected {}", "HF вернул размер {} байт, ожидалось {}",
                     content_length, expected
                 ));
             }
@@ -2599,7 +2658,7 @@ async fn download_speech_model(app: AppHandle, quant: SpeechQuant) -> Result<Str
             if SPEECH_DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
                 let _ = fs::remove_file(&part_path);
                 emit_download_progress(&app, quant, loaded, expected, true, true);
-                return Err("Загрузка отменена".to_string());
+                return Err(tr!("Download cancelled", "Загрузка отменена"));
             }
             let chunk = chunk.map_err(|error| error.to_string())?;
             file.write_all(&chunk).map_err(|error| error.to_string())?;
@@ -2617,15 +2676,14 @@ async fn download_speech_model(app: AppHandle, quant: SpeechQuant) -> Result<Str
 
         if loaded != expected {
             let _ = fs::remove_file(&part_path);
-            return Err(format!(
-                "Неверный размер файла: {} байт, ожидалось {}",
+            return Err(tr!("Wrong file size: {} bytes, expected {}", "Неверный размер файла: {} байт, ожидалось {}",
                 loaded, expected
             ));
         }
         let digest = format!("{:x}", hasher.finalize());
         if digest != quant.sha256() {
             let _ = fs::remove_file(&part_path);
-            return Err("SHA-256 модели не совпал".to_string());
+            return Err(tr!("Model SHA-256 mismatch", "SHA-256 модели не совпал"));
         }
 
         fs::rename(&part_path, &final_path).map_err(|error| error.to_string())?;
@@ -2663,7 +2721,7 @@ fn stt_status(app: AppHandle, state: State<'_, Mutex<SttProcess>>) -> Result<Mod
         if let Ok(Some(code)) = child.try_wait() {
             process.child = None;
             process.status = "error".to_string();
-            process.message = format!("Процесс CrispASR завершился ({code}). {}", log_tail(&json_path(&app, STT_LOG_FILE)?));
+            process.message = tr!("CrispASR process exited ({code}). {}", "Процесс CrispASR завершился ({code}). {}", log_tail(&json_path(&app, STT_LOG_FILE)?));
             remove_stt_pid(&app);
         }
     }
@@ -2673,7 +2731,7 @@ fn stt_status(app: AppHandle, state: State<'_, Mutex<SttProcess>>) -> Result<Mod
     if process.status != "loaded" && port_open(port) {
         if let Some(pid) = crispasr_listener_pid(port) {
             process.status = "loaded".to_string();
-            process.message = format!("Локальный STT уже запущен на порту {port}");
+            process.message = tr!("Local STT is already running on port {port}", "Локальный STT уже запущен на порту {port}");
             write_json(
                 &app,
                 STT_PID_FILE,
@@ -2707,22 +2765,22 @@ fn stt_start(
         ),
     );
     if !model_path.is_file() {
-        return Err("Модель Parakeet не скачана".to_string());
+        return Err(tr!("The Parakeet model is not downloaded", "Модель Parakeet не скачана"));
     }
     let runtime_dir = crispasr_runtime_dir(&app)?;
     let binary = runtime_dir.join("crispasr");
     if !binary.is_file() {
-        return Err("Встроенный CrispASR не найден".to_string());
+        return Err(tr!("Bundled CrispASR not found", "Встроенный CrispASR не найден"));
     }
     if port == 0 {
-        return Err("Укажите корректный STT-порт".to_string());
+        return Err(tr!("Enter a valid STT port", "Укажите корректный STT-порт"));
     }
 
     if let Some(pid) = crispasr_listener_pid(port) {
         set_stt_status(
             state.inner(),
             "loaded",
-            format!("Локальный STT уже запущен на порту {port}"),
+            tr!("Local STT is already running on port {port}", "Локальный STT уже запущен на порту {port}"),
         )?;
         write_json(
             &app,
@@ -2734,7 +2792,7 @@ fn stt_start(
     }
 
     kill_stt_child(&app, state.inner())?;
-    set_stt_status(state.inner(), "loading", "Загрузка локального STT…".to_string())?;
+    set_stt_status(state.inner(), "loading", tr!("Loading local STT…", "Загрузка локального STT…"))?;
 
     let log_path = json_path(&app, STT_LOG_FILE)?;
     let stdout = fs::File::create(&log_path).map_err(|error| error.to_string())?;
@@ -2762,10 +2820,10 @@ fn stt_start(
             set_stt_status(
                 state.inner(),
                 "error",
-                format!("Не удалось запустить CrispASR: {error}"),
+                tr!("Couldn't start CrispASR: {error}", "Не удалось запустить CrispASR: {error}"),
             )
             .ok();
-            format!("Не удалось запустить CrispASR: {error}")
+            tr!("Couldn't start CrispASR: {error}", "Не удалось запустить CrispASR: {error}")
         })?;
 
     let pid = child.id();
@@ -2783,7 +2841,7 @@ fn stt_start(
                 if let Ok(Some(code)) = child.try_wait() {
                     process.child = None;
                     process.status = "error".to_string();
-                    process.message = format!("Процесс CrispASR завершился ({code}). {}", log_tail(&log_path));
+                    process.message = tr!("CrispASR process exited ({code}). {}", "Процесс CrispASR завершился ({code}). {}", log_tail(&log_path));
                     remove_stt_pid(&app);
                     return Ok(process.status());
                 }
@@ -2792,13 +2850,13 @@ fn stt_start(
         if port_open(port) {
             let mut process = state.lock().map_err(|error| error.to_string())?;
             process.status = "loaded".to_string();
-            process.message = format!("Локальный STT готов на порту {port}");
+            process.message = tr!("Local STT is ready on port {port}", "Локальный STT готов на порту {port}");
             return Ok(process.status());
         }
         if Instant::now() >= deadline {
             let mut process = state.lock().map_err(|error| error.to_string())?;
             process.status = "error".to_string();
-            process.message = format!("Таймаут загрузки STT. {}", log_tail(&log_path));
+            process.message = tr!("STT load timeout. {}", "Таймаут загрузки STT. {}", log_tail(&log_path));
             return Ok(process.status());
         }
         thread::sleep(Duration::from_millis(200));
@@ -2832,7 +2890,7 @@ static TTS_MODEL_SPECS: [TtsModelSpec; 5] = [
         id: "chatterbox-turbo",
         label: "Chatterbox Turbo",
         language_tag: "EN",
-        description: "Клонирование голоса",
+        description: "Voice cloning",
         repo: "ggml-org/chatterbox-turbo-GGUF",
         model_file: "chatterbox-turbo-Q8_0.gguf",
         model_size: 481_791_712,
@@ -2845,7 +2903,7 @@ static TTS_MODEL_SPECS: [TtsModelSpec; 5] = [
         id: "kokoro-82m",
         label: "Kokoro-82M",
         language_tag: "EN",
-        description: "Именованные голоса",
+        description: "Named voices",
         repo: "ggml-org/Kokoro-82M-GGUF",
         model_file: "Kokoro-82M-F32.gguf",
         model_size: 61_774_240,
@@ -2858,7 +2916,7 @@ static TTS_MODEL_SPECS: [TtsModelSpec; 5] = [
         id: "tiny-voca",
         label: "tiny-voca",
         language_tag: "EN",
-        description: "Компактная модель, именованные голоса",
+        description: "Compact model, named voices",
         repo: "ggml-org/tiny-voca-GGUF",
         model_file: "tiny-voca-F32.gguf",
         model_size: 12_169_280,
@@ -2870,8 +2928,8 @@ static TTS_MODEL_SPECS: [TtsModelSpec; 5] = [
     TtsModelSpec {
         id: "qwen3-tts-1.7b",
         label: "Qwen3-TTS 1.7B",
-        language_tag: "EN+RU · 10 языков",
-        description: "Клонирование голоса",
+        language_tag: "EN+RU · 10 languages",
+        description: "Voice cloning",
         repo: "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
         model_file: "Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf",
         model_size: 1_035_965_280,
@@ -2883,8 +2941,8 @@ static TTS_MODEL_SPECS: [TtsModelSpec; 5] = [
     TtsModelSpec {
         id: "zonos3-mini",
         label: "ZONOS3 Mini",
-        language_tag: "43 языка · EN",
-        description: "Клонирование голоса и именованные голоса",
+        language_tag: "43 languages · EN",
+        description: "Voice cloning and named voices",
         repo: "ggml-org/ZONOS3-Mini-GGUF",
         model_file: "ZONOS3-Mini-Q8_0.gguf",
         model_size: 854_726_208,
@@ -2899,7 +2957,7 @@ fn tts_model_spec(model_id: &str) -> Result<&'static TtsModelSpec, String> {
     TTS_MODEL_SPECS
         .iter()
         .find(|spec| spec.id == model_id)
-        .ok_or_else(|| format!("Неизвестная TTS-модель: {model_id}"))
+        .ok_or_else(|| tr!("Unknown TTS model: {model_id}", "Неизвестная TTS-модель: {model_id}"))
 }
 
 fn tts_models_dir(app: &AppHandle, model_id: &str) -> Result<PathBuf, String> {
@@ -2938,16 +2996,16 @@ fn resolve_tts_runner(app: &AppHandle, settings: &AppSettings) -> Result<PathBuf
     if !settings.tts.runner_path.trim().is_empty() {
         let custom = PathBuf::from(&settings.tts.runner_path);
         if !custom.is_file() {
-            return Err("Указанный TTS-раннер не найден".to_string());
+            return Err(tr!("The selected TTS runner was not found", "Указанный TTS-раннер не найден"));
         }
         return Ok(custom);
     }
     let bundled = tts_runner_binary_path(app)?;
     if !bundled.is_file() {
-        return Err(
+        return Err(tr!(
+            "A compatible TTS runner is not installed. Click “Download runner” in the speech settings.",
             "Совместимый TTS-раннер не установлен. Нажмите «Скачать раннер» в настройках озвучки."
-                .to_string(),
-        );
+        ));
     }
     Ok(bundled)
 }
@@ -2961,13 +3019,11 @@ fn build_tts_runner_info(path: PathBuf) -> TtsRunnerInfo {
     };
     let supported = build.is_some_and(|value| value >= MIN_TTS_RUNNER_BUILD);
     let message = if !exists {
-        "Раннер ещё не установлен".to_string()
+        tr!("The runner is not installed yet", "Раннер ещё не установлен")
     } else if !supported {
-        format!(
-            "Раннер слишком старый для TTS. Нужна сборка ≥ {MIN_TTS_RUNNER_BUILD}."
-        )
+        tr!("The runner is too old for TTS. Build ≥ {MIN_TTS_RUNNER_BUILD} is required.", "Раннер слишком старый для TTS. Нужна сборка ≥ {MIN_TTS_RUNNER_BUILD}.")
     } else {
-        "Совместимый раннер установлен".to_string()
+        tr!("A compatible runner is installed", "Совместимый раннер установлен")
     };
     TtsRunnerInfo {
         path: path.to_string_lossy().to_string(),
@@ -3001,7 +3057,7 @@ fn tts_runner_version(path: &Path) -> (String, Option<u64>) {
             }
         }
         Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        Err(error) => format!("Не удалось проверить версию: {error}"),
+        Err(error) => tr!("Couldn't check the version: {error}", "Не удалось проверить версию: {error}"),
     };
     let build = parse_llama_build(&version);
     (version, build)
@@ -3164,8 +3220,7 @@ async fn download_tts_file(
 
     if let Some(content_length) = response.content_length() {
         if content_length != expected {
-            return Err(format!(
-                "HF вернул размер {} байт, ожидалось {}",
+            return Err(tr!("HF returned {} bytes, expected {}", "HF вернул размер {} байт, ожидалось {}",
                 content_length, expected
             ));
         }
@@ -3181,7 +3236,7 @@ async fn download_tts_file(
         if TTS_DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
             let _ = fs::remove_file(&part_path);
             emit_tts_download_progress(app, model_id, label, loaded, expected, true, true);
-            return Err("Загрузка отменена".to_string());
+            return Err(tr!("Download cancelled", "Загрузка отменена"));
         }
         let chunk = chunk.map_err(|error| error.to_string())?;
         file.write_all(&chunk).map_err(|error| error.to_string())?;
@@ -3199,15 +3254,14 @@ async fn download_tts_file(
 
     if loaded != expected {
         let _ = fs::remove_file(&part_path);
-        return Err(format!(
-            "Неверный размер файла: {} байт, ожидалось {}",
+        return Err(tr!("Wrong file size: {} bytes, expected {}", "Неверный размер файла: {} байт, ожидалось {}",
             loaded, expected
         ));
     }
     let digest = format!("{:x}", hasher.finalize());
     if digest != sha256_hex {
         let _ = fs::remove_file(&part_path);
-        return Err("SHA-256 модели не совпал".to_string());
+        return Err(tr!("Model SHA-256 mismatch", "SHA-256 модели не совпал"));
     }
 
     fs::rename(&part_path, &final_path).map_err(|error| error.to_string())?;
@@ -3223,7 +3277,7 @@ async fn download_tts_model(app: AppHandle, model_id: String) -> Result<String, 
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("Загрузка модели уже идёт".to_string());
+        return Err(tr!("A model download is already in progress", "Загрузка модели уже идёт"));
     }
     TTS_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
 
@@ -3283,7 +3337,7 @@ fn cancel_tts_download() -> Result<(), String> {
 fn delete_tts_model(app: AppHandle, model_id: String) -> Result<(), String> {
     let spec = tts_model_spec(&model_id)?;
     if TTS_DOWNLOAD_ACTIVE.load(Ordering::SeqCst) {
-        return Err("Сначала отмените загрузку модели".to_string());
+        return Err(tr!("Cancel the model download first", "Сначала отмените загрузку модели"));
     }
     let dir = tts_models_dir(&app, spec.id)?;
     for file in [spec.model_file, spec.mmproj_file] {
@@ -3311,7 +3365,7 @@ async fn download_tts_runner(
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("Загрузка TTS уже идёт".to_string());
+        return Err(tr!("A TTS download is already in progress", "Загрузка TTS уже идёт"));
     }
     TTS_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
 
@@ -3345,11 +3399,10 @@ async fn download_tts_runner(
             .arg(&runners_dir)
             .arg(TTS_RUNNER_DIR)
             .output()
-            .map_err(|error| format!("Не удалось распаковать раннер: {error}"))?;
+            .map_err(|error| tr!("Couldn't unpack the runner: {error}", "Не удалось распаковать раннер: {error}"))?;
         if !output.status.success() {
             let _ = fs::remove_file(&archive);
-            return Err(format!(
-                "Не удалось распаковать раннер: {}",
+            return Err(tr!("Couldn't unpack the runner: {}", "Не удалось распаковать раннер: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
@@ -3357,7 +3410,7 @@ async fn download_tts_runner(
         let binary = tts_runner_binary_path(&app)?;
         if !binary.is_file() {
             let _ = fs::remove_file(&archive);
-            return Err("В архиве не найден llama-server".to_string());
+            return Err(tr!("llama-server was not found in the archive", "В архиве не найден llama-server"));
         }
         let mut permissions = fs::metadata(&binary)
             .map_err(|error| error.to_string())?
@@ -3374,8 +3427,7 @@ async fn download_tts_runner(
         let info = build_tts_runner_info(binary.clone());
         let _ = fs::remove_file(&archive);
         if !info.supported {
-            return Err(format!(
-                "Скачанный раннер не подходит: {}",
+            return Err(tr!("The downloaded runner is not suitable: {}", "Скачанный раннер не подходит: {}",
                 info.version
             ));
         }
@@ -3408,7 +3460,7 @@ fn delete_tts_runner(
     state: State<'_, Mutex<TtsProcess>>,
 ) -> Result<TtsRunnerInfo, String> {
     if TTS_DOWNLOAD_ACTIVE.load(Ordering::SeqCst) {
-        return Err("Сначала отмените загрузку TTS".to_string());
+        return Err(tr!("Cancel the TTS download first", "Сначала отмените загрузку TTS"));
     }
     kill_tts_child(&app, state.inner())?;
     if let Ok(dir) = tts_runners_dir(&app) {
@@ -3436,22 +3488,22 @@ fn delete_tts_runner(
 #[tauri::command]
 fn tts_reference_base64(path: String) -> Result<String, String> {
     if path.trim().is_empty() {
-        return Err("Укажите путь к аудио-референсу".to_string());
+        return Err(tr!("Provide a path to the audio reference", "Укажите путь к аудио-референсу"));
     }
     let path = Path::new(&path);
     if !path.is_file() {
-        return Err("Файл аудио-референса не найден".to_string());
+        return Err(tr!("Audio reference file not found", "Файл аудио-референса не найден"));
     }
     let size = fs::metadata(path).map_err(|error| error.to_string())?.len();
     if size > MAX_TTS_REFERENCE_SIZE {
-        return Err("Аудио-референс слишком большой (максимум 25 МБ)".to_string());
+        return Err(tr!("The audio reference is too large (max 25 MB)", "Аудио-референс слишком большой (максимум 25 МБ)"));
     }
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
     let is_wav = bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE";
     let is_mp3 = bytes.len() >= 3
         && (&bytes[0..3] == b"ID3" || (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0));
     if !is_wav && !is_mp3 {
-        return Err("Поддерживаются только аудиофайлы WAV и MP3".to_string());
+        return Err(tr!("Only WAV and MP3 audio files are supported", "Поддерживаются только аудиофайлы WAV и MP3"));
     }
     Ok(base64::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
@@ -3470,8 +3522,7 @@ fn tts_status(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<Mod
         if let Ok(Some(code)) = child.try_wait() {
             process.child = None;
             process.status = "error".to_string();
-            process.message = format!(
-                "Процесс {model_label} завершился ({code}). {}",
+            process.message = tr!("The {model_label} process exited ({code}). {}", "Процесс {model_label} завершился ({code}). {}",
                 log_tail(&json_path(&app, TTS_LOG_FILE)?)
             );
             remove_tts_pid(&app);
@@ -3481,14 +3532,14 @@ fn tts_status(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<Mod
     let port = settings.tts.port;
     if port == settings.port || port == settings.speech.stt_port {
         process.status = "error".to_string();
-        process.message = "TTS-порт совпадает с портом LLM или STT".to_string();
+        process.message = tr!("The TTS port matches the LLM or STT port", "TTS-порт совпадает с портом LLM или STT");
         remove_tts_pid(&app);
         return Ok(process.status());
     }
     if process.status != "loaded" && port_open(port) {
         if let Some(pid) = llama_listener_pid(port) {
             process.status = "loaded".to_string();
-            process.message = format!("{model_label} уже запущен на порту {port}");
+            process.message = tr!("{model_label} is already running on port {port}", "{model_label} уже запущен на порту {port}");
             write_json(&app, TTS_PID_FILE, &TtsPid { pid, port }).ok();
         }
     } else if process.status == "loaded" && !port_open(port) {
@@ -3506,10 +3557,10 @@ fn tts_start(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<Mode
     let runner = resolve_tts_runner(&app, &settings)?;
     let port = settings.tts.port;
     if port == 0 {
-        return Err("Укажите корректный TTS-порт".to_string());
+        return Err(tr!("Enter a valid TTS port", "Укажите корректный TTS-порт"));
     }
     if port == settings.port || port == settings.speech.stt_port {
-        return Err("TTS-порт должен отличаться от портов LLM и STT".to_string());
+        return Err(tr!("The TTS port must differ from the LLM and STT ports", "TTS-порт должен отличаться от портов LLM и STT"));
     }
     let spec = tts_model_spec(&settings.tts.model_id)?;
     let model_path = tts_model_file_path(&app, spec)?;
@@ -3517,17 +3568,17 @@ fn tts_start(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<Mode
     let model_size = fs::metadata(&model_path).map(|meta| meta.len()).unwrap_or(0);
     let mmproj_size = fs::metadata(&mmproj_path).map(|meta| meta.len()).unwrap_or(0);
     if !model_path.is_file() || model_size != spec.model_size {
-        return Err(format!("Модель {} не скачана", spec.label));
+        return Err(tr!("The model {} is not downloaded", "Модель {} не скачана", spec.label));
     }
     if !mmproj_path.is_file() || mmproj_size != spec.mmproj_size {
-        return Err(format!("mmproj {} не скачан", spec.label));
+        return Err(tr!("mmproj {} is not downloaded", "mmproj {} не скачан", spec.label));
     }
 
     kill_tts_child(&app, state.inner())?;
     set_tts_status(
         state.inner(),
         "loading",
-        format!("Загрузка {}…", spec.label),
+        tr!("Loading {}…", "Загрузка {}…", spec.label),
     )?;
 
     let working_dir = runner.parent().unwrap_or_else(|| Path::new("."));
@@ -3553,7 +3604,7 @@ fn tts_start(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<Mode
         .stderr(Stdio::from(stderr))
         .spawn()
         .map_err(|error| {
-            let message = format!("Не удалось запустить {}: {error}", spec.label);
+            let message = tr!("Couldn't start {}: {error}", "Не удалось запустить {}: {error}", spec.label);
             set_tts_status(state.inner(), "error", message.clone()).ok();
             message
         })?;
@@ -3574,7 +3625,7 @@ fn tts_start(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<Mode
                     process.child = None;
                     process.status = "error".to_string();
                     process.message =
-                        format!("Процесс завершился ({code}). {}", log_tail(&log_path));
+                        tr!("Process exited ({code}). {}", "Процесс завершился ({code}). {}", log_tail(&log_path));
                     remove_tts_pid(&app);
                     return Ok(process.status());
                 }
@@ -3584,14 +3635,14 @@ fn tts_start(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<Mode
         if tts_health_ok(port) {
             let mut process = state.lock().map_err(|error| error.to_string())?;
             process.status = "loaded".to_string();
-            process.message = format!("{} загружен на порту {port}", spec.label);
+            process.message = tr!("{} loaded on port {port}", "{} загружен на порту {port}", spec.label);
             return Ok(process.status());
         }
 
         if Instant::now() >= deadline {
             let mut process = state.lock().map_err(|error| error.to_string())?;
             process.status = "error".to_string();
-            process.message = format!("Таймаут загрузки TTS. {}", log_tail(&log_path));
+            process.message = tr!("TTS load timeout. {}", "Таймаут загрузки TTS. {}", log_tail(&log_path));
             return Ok(process.status());
         }
 
@@ -3610,7 +3661,7 @@ async fn transcribe_audio(app: AppHandle, bytes: Vec<u8>, language: String) -> R
     let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
     let port = settings.speech.stt_port;
     if !port_open(port) {
-        return Err("Локальный STT не запущен".to_string());
+        return Err(tr!("Local STT is not running", "Локальный STT не запущен"));
     }
 
     let byte_count = bytes.len();
@@ -3698,7 +3749,7 @@ fn save_vrm_model(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<String
 fn read_vrm_model(app: AppHandle, file_name: String) -> Result<Vec<u8>, String> {
     let safe_name = safe_file_name(&file_name);
     if safe_name != file_name {
-        return Err("Недопустимое имя файла модели".to_string());
+        return Err(tr!("Invalid model file name", "Недопустимое имя файла модели"));
     }
     fs::read(models_dir(&app)?.join(safe_name)).map_err(|error| error.to_string())
 }
@@ -3707,7 +3758,7 @@ fn read_vrm_model(app: AppHandle, file_name: String) -> Result<Vec<u8>, String> 
 fn read_vrm_model_base64(app: AppHandle, file_name: String) -> Result<String, String> {
     let safe_name = safe_file_name(&file_name);
     if safe_name != file_name {
-        return Err("Недопустимое имя файла модели".to_string());
+        return Err(tr!("Invalid model file name", "Недопустимое имя файла модели"));
     }
     let bytes = fs::read(models_dir(&app)?.join(safe_name)).map_err(|error| error.to_string())?;
     Ok(base64::Engine::encode(
@@ -3756,7 +3807,7 @@ fn update_character_model_refs(
 fn delete_vrm_model(app: AppHandle, file_name: String) -> Result<(), String> {
     let safe_name = safe_file_name(&file_name);
     if safe_name != file_name {
-        return Err("Недопустимое имя файла модели".to_string());
+        return Err(tr!("Invalid model file name", "Недопустимое имя файла модели"));
     }
     fs::remove_file(models_dir(&app)?.join(&safe_name)).map_err(|error| error.to_string())?;
     let _ = fs::remove_file(
@@ -3773,17 +3824,17 @@ fn rename_vrm_model(
 ) -> Result<String, String> {
     let safe_old = safe_file_name(&old_name);
     if safe_old != old_name {
-        return Err("Недопустимое имя файла модели".to_string());
+        return Err(tr!("Invalid model file name", "Недопустимое имя файла модели"));
     }
     let trimmed = new_name.trim();
     if trimmed.is_empty() {
-        return Err("Введите новое имя модели".to_string());
+        return Err(tr!("Enter a new model name", "Введите новое имя модели"));
     }
 
     let dir = models_dir(&app)?;
     let source = dir.join(&safe_old);
     if !source.is_file() {
-        return Err("Модель не найдена".to_string());
+        return Err(tr!("Model not found", "Модель не найдена"));
     }
 
     let target_name = unique_file_name(&dir, trimmed);
@@ -3815,6 +3866,9 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            if let Ok(settings) = read_settings(app.handle().clone()) {
+                set_ui_language(&settings.ui_language);
+            }
             #[cfg(desktop)]
             {
                 use tauri_plugin_autostart::MacosLauncher;
@@ -3839,6 +3893,7 @@ pub fn run() {
             api_list_models,
             write_layout_settings,
             write_theme,
+            write_ui_language,
             open_data_dir,
             set_active_character,
             read_characters,
@@ -3921,7 +3976,29 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_llama_build;
+    use super::{parse_llama_build, AppSettings};
+
+    #[test]
+    fn fresh_settings_default_to_english() {
+        assert_eq!(AppSettings::default().ui_language, "en");
+    }
+
+    #[test]
+    fn legacy_settings_without_ui_language_default_to_russian() {
+        let mut value = serde_json::to_value(AppSettings::default()).unwrap();
+        value.as_object_mut().unwrap().remove("uiLanguage");
+        let parsed: AppSettings = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.ui_language, "ru");
+    }
+
+    #[test]
+    fn ui_language_round_trips_through_settings_json() {
+        let mut settings = AppSettings::default();
+        settings.ui_language = "ru".to_string();
+        let raw = serde_json::to_string(&settings).unwrap();
+        let parsed: AppSettings = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.ui_language, "ru");
+    }
 
     #[test]
     fn parses_llama_build_from_version_string() {

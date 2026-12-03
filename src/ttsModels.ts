@@ -1,5 +1,7 @@
 // Frontend catalog for TTS request parameters. Download hashes live in Rust.
 
+import type { TranslationKey } from "./i18n";
+
 export type TtsModelId =
   | "chatterbox-turbo"
   | "kokoro-82m"
@@ -11,6 +13,7 @@ export type TtsModelOption = {
   id: TtsModelId;
   label: string;
   languageTag: string;
+  languageTagKey?: TranslationKey;
   languages: string[];
   defaultLanguage: string;
   voice?: string;
@@ -18,13 +21,15 @@ export type TtsModelOption = {
   dynamicVoices?: boolean;
   cloning: boolean;
   trimTail: boolean;
-  hint: string;
+  hintKey: TranslationKey;
 };
 
 export type TtsStatusTone = "success" | "warning" | "error" | "info" | "muted";
 
 export type TtsStatusBadge = {
-  label: string;
+  labelKey?: TranslationKey;
+  label?: string;
+  vars?: Record<string, string | number>;
   tone: TtsStatusTone;
 };
 
@@ -37,7 +42,7 @@ export const TTS_MODEL_OPTIONS: TtsModelOption[] = [
     defaultLanguage: "en",
     cloning: true,
     trimTail: true,
-    hint: "Клонирование голоса по WAV/MP3; английский.",
+    hintKey: "settings.tts.model.chatterbox.hint",
   },
   {
     id: "kokoro-82m",
@@ -49,7 +54,7 @@ export const TTS_MODEL_OPTIONS: TtsModelOption[] = [
     dynamicVoices: true,
     cloning: false,
     trimTail: false,
-    hint: "54 готовых голоса, очень быстрый старт; английский.",
+    hintKey: "settings.tts.model.kokoro.hint",
   },
   {
     id: "tiny-voca",
@@ -61,29 +66,31 @@ export const TTS_MODEL_OPTIONS: TtsModelOption[] = [
     voices: ["M2", "F2"],
     cloning: false,
     trimTail: false,
-    hint: "Миниатюрная модель ~25 МБ с двумя голосами.",
+    hintKey: "settings.tts.model.tinyVoca.hint",
   },
   {
     id: "qwen3-tts-1.7b",
     label: "Qwen3-TTS 1.7B",
-    languageTag: "EN+RU · 10 языков",
+    languageTag: "EN+RU · 10 languages",
+    languageTagKey: "settings.tts.model.qwen.languageTag",
     languages: ["en", "ru", "zh", "de", "it", "pt", "es", "ja", "ko", "fr"],
     defaultLanguage: "en",
     cloning: true,
     trimTail: false,
-    hint: "Русский через lang: ru; клонирование голоса.",
+    hintKey: "settings.tts.model.qwen.hint",
   },
   {
     id: "zonos3-mini",
     label: "ZONOS3 Mini",
-    languageTag: "43 языка · EN",
+    languageTag: "43 languages · EN",
+    languageTagKey: "settings.tts.model.zonos.languageTag",
     languages: ["en", "fr", "de", "es", "it", "pt", "ja", "zh"],
     defaultLanguage: "en",
     voice: "Savannah_en-American_F_1",
     dynamicVoices: true,
     cloning: true,
     trimTail: false,
-    hint: "43 языка upstream; llama.cpp нормализует 8. Клонирование по референсу.",
+    hintKey: "settings.tts.model.zonos.hint",
   },
 ];
 
@@ -141,11 +148,19 @@ export function ttsDownloadBadge(input: {
   downloadPercent?: number;
 }): TtsStatusBadge {
   if (input.downloadPercent !== undefined) {
-    return { label: `загружается ${input.downloadPercent}%`, tone: "info" };
+    return {
+      labelKey: "settings.tts.badge.downloading",
+      vars: { percent: input.downloadPercent },
+      tone: "info",
+    };
   }
-  if (input.installed) return { label: "скачана", tone: "success" };
-  if (input.partial) return { label: "повреждена", tone: "error" };
-  return { label: "не скачана", tone: "muted" };
+  if (input.installed) {
+    return { labelKey: "settings.tts.badge.installed", tone: "success" };
+  }
+  if (input.partial) {
+    return { labelKey: "settings.tts.badge.damaged", tone: "error" };
+  }
+  return { labelKey: "settings.tts.badge.notDownloaded", tone: "muted" };
 }
 
 export function ttsOptionBadge(input: {
@@ -153,8 +168,12 @@ export function ttsOptionBadge(input: {
   installed: boolean;
   note?: string;
 }): TtsStatusBadge {
-  if (!input.supported) return { label: "модель не поддерживает", tone: "muted" };
-  if (!input.installed) return { label: "недоступно: скачайте модель", tone: "warning" };
+  if (!input.supported) {
+    return { labelKey: "settings.tts.badge.unsupported", tone: "muted" };
+  }
+  if (!input.installed) {
+    return { labelKey: "settings.tts.badge.unavailable", tone: "warning" };
+  }
   if (input.note) return { label: input.note, tone: "warning" };
-  return { label: "доступно", tone: "success" };
+  return { labelKey: "settings.tts.badge.available", tone: "success" };
 }

@@ -6,18 +6,22 @@ import {
   requestPermission,
 } from "@tauri-apps/plugin-notification";
 import {
+  CAPTURE_ERROR_KEYS,
+  SpeechCaptureError,
   isLocalSpeechSupported,
   LocalMicRecorder,
   type LocalCaptureStats,
 } from "./localSpeech";
 import {
   collectFinalText,
-  describeSpeechError,
+  describeSpeechErrorKey,
   getSpeechRecognitionConstructor,
   type Recognition,
 } from "./speech";
 import { IS_PRERELEASE } from "./channel";
 import { applyTheme, isTheme, listenThemeChanges, writeTheme } from "./theme";
+import { useT, useUiLanguage, writeUiLanguage } from "./uiLanguage";
+import type { TranslationKey, UiLanguage } from "./i18n";
 import { fetchTtsVoices, referenceDurationFromBase64, ttsPlayer } from "./tts";
 import {
   startSystemAudio,
@@ -26,6 +30,7 @@ import {
   type SystemAudioStatus,
 } from "./systemAudio";
 import {
+  UpdateError,
   checkForUpdates,
   currentAppVersion,
   installAvailableUpdate,
@@ -144,23 +149,28 @@ import {
   normalizeHiddenNavbarButtons,
   type NavbarButtonId,
 } from "./navbarButtons";
-import { renderVrmPreview } from "./vrmPreview";
+import { renderVrmPreview, VrmPreviewError } from "./vrmPreview";
 
 const CONTEXT_SIZES = [2048, 4096, 8192, 16384, 32768, 65536];
 const KV_CACHES: KvCache[] = ["f16", "q8_0"];
 const REASONINGS: Reasoning[] = ["off", "low", "medium", "high"];
 const GROUP_LENGTHS: GroupResponseLength[] = ["short", "normal", "detailed"];
-const GROUP_LENGTH_LABELS: Record<GroupResponseLength, string> = {
-  short: "Коротко",
-  normal: "Обычно",
-  detailed: "Подробно",
+const GROUP_LENGTH_LABELS: Record<GroupResponseLength, TranslationKey> = {
+  short: "settings.group.length.short",
+  normal: "settings.group.length.normal",
+  detailed: "settings.group.length.detailed",
 };
 const MODEL_MODES: ModelMode[] = ["local", "api"];
-const MODEL_MODE_LABELS: Record<ModelMode, string> = {
-  local: "Локальная модель",
-  api: "API",
+const MODEL_MODE_LABELS: Record<ModelMode, TranslationKey> = {
+  local: "settings.model.mode.local",
+  api: "settings.model.mode.api",
 };
-const API_PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
+const API_PRESETS: Array<{
+  label: string;
+  labelKey?: TranslationKey;
+  baseUrl: string;
+  model: string;
+}> = [
   { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
   { label: "Kimi / Moonshot", baseUrl: "https://api.moonshot.ai/v1", model: "" },
   { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "" },
@@ -170,8 +180,13 @@ const API_PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     model: "gemini-2.5-flash",
   },
-  { label: "Локальный сервер", baseUrl: "http://127.0.0.1:11434/v1", model: "" },
-  { label: "Другой", baseUrl: "", model: "" },
+  {
+    label: "Local server",
+    labelKey: "settings.model.preset.local",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "",
+  },
+  { label: "Other", labelKey: "settings.model.preset.other", baseUrl: "", model: "" },
 ];
 const AVATAR_OUTPUT_W = 486;
 const AVATAR_OUTPUT_H = 864;
@@ -209,9 +224,13 @@ const PARAKEET_LANGUAGES = new Set([
   "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt",
   "pl", "pt", "ro", "sk", "sl", "es", "sv", "uk",
 ]);
-const SPEECH_ENGINES: Array<{ value: SpeechEngine; label: string }> = [
+const SPEECH_ENGINES: Array<{
+  value: SpeechEngine;
+  label?: string;
+  labelKey?: TranslationKey;
+}> = [
   { value: "webSpeech", label: "Web Speech" },
-  { value: "localParakeet", label: "Локальный Parakeet" },
+  { value: "localParakeet", labelKey: "settings.speech.engine.local" },
 ];
 const LANGUAGE_LABELS: Record<string, string> = {
   en: "English",
@@ -228,15 +247,22 @@ const LANGUAGE_LABELS: Record<string, string> = {
   fr: "Français",
 };
 
-const TTS_SPEAK_MODES: Array<{ value: TtsSpeakMode; label: string }> = [
-  { value: "auto", label: "Автоматически" },
-  { value: "manual", label: "Вручную" },
+const TTS_SPEAK_MODES: Array<{
+  value: TtsSpeakMode;
+  labelKey: TranslationKey;
+}> = [
+  { value: "auto", labelKey: "settings.tts.mode.auto" },
+  { value: "manual", labelKey: "settings.tts.mode.manual" },
 ];
 
-const SPEECH_QUANTS: Array<{ value: SpeechQuant; label: string; size: string }> = [
-  { value: "q4_k", label: "Q4_K", size: "402 МБ" },
-  { value: "q8_0", label: "Q8_0", size: "674 МБ" },
-  { value: "f16", label: "F16", size: "1.26 ГБ" },
+const SPEECH_QUANTS: Array<{
+  value: SpeechQuant;
+  label: string;
+  sizeKey: TranslationKey;
+}> = [
+  { value: "q4_k", label: "Q4_K", sizeKey: "settings.speech.quant.q4k.size" },
+  { value: "q8_0", label: "Q8_0", sizeKey: "settings.speech.quant.q8.size" },
+  { value: "f16", label: "F16", sizeKey: "settings.speech.quant.f16.size" },
 ];
 
 function languageCode(value: string): string {
@@ -278,19 +304,29 @@ function estimatePromptTokens(value: string): number {
   );
 }
 
-function tokenNoun(count: number): string {
-  const last = count % 10;
-  const lastTwo = count % 100;
-  if (last === 1 && lastTwo !== 11) return "токен";
-  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return "токена";
-  return "токенов";
+function tokenUnitKey(count: number, language: UiLanguage): TranslationKey {
+  if (language === "ru") {
+    const last = count % 10;
+    const lastTwo = count % 100;
+    if (last === 1 && lastTwo !== 11) return "common.token.one";
+    if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
+      return "common.token.few";
+    }
+    return "common.token.many";
+  }
+  return count === 1 ? "common.token.one" : "common.token.many";
 }
 
 function PromptTokenCount({ value }: { value: string }) {
+  const t = useT();
+  const language = useUiLanguage();
   const count = estimatePromptTokens(value);
   return (
     <p className="mt-1 text-[10px] leading-[14px] text-neutral-400">
-      ≈ {count} {tokenNoun(count)}
+      {t("common.tokenCount", {
+        count,
+        unit: t(tokenUnitKey(count, language)),
+      })}
     </p>
   );
 }
@@ -307,57 +343,60 @@ type SectionId =
   | "tts"
   | "credits";
 
-const SECTIONS: Array<{ id: SectionId; label: string; description: string }> = [
+const SECTIONS: Array<{
+  id: SectionId;
+  labelKey: TranslationKey;
+  descriptionKey: TranslationKey;
+}> = [
   {
     id: "general",
-    label: "Общее",
-    description: "Внешний вид, запуск и поведение приложения.",
+    labelKey: "settings.nav.general",
+    descriptionKey: "settings.nav.generalDescription",
   },
   {
     id: "model",
-    label: "Модель",
-    description: "Локальная модель и подключение к API.",
+    labelKey: "settings.nav.model",
+    descriptionKey: "settings.nav.modelDescription",
   },
   {
     id: "vrm",
-    label: "VRM модели",
-    description: "Библиотека моделей. Загружайте сколько угодно и закрепляйте за персонажами.",
+    labelKey: "settings.nav.vrm",
+    descriptionKey: "settings.nav.vrmDescription",
   },
   {
     id: "backgrounds",
-    label: "Фоны",
-    description:
-      "Общая библиотека фонов. Закрепляйте их за персонажами в разделе «Персонажи».",
+    labelKey: "settings.nav.backgrounds",
+    descriptionKey: "settings.nav.backgroundsDescription",
   },
   {
     id: "characters",
-    label: "Персонажи",
-    description: "Профили, модели, фоны и промпты.",
+    labelKey: "settings.nav.characters",
+    descriptionKey: "settings.nav.charactersDescription",
   },
   {
     id: "persona",
-    label: "Персона",
-    description: "Как приложение обращается к вам в диалоге.",
+    labelKey: "settings.nav.persona",
+    descriptionKey: "settings.nav.personaDescription",
   },
   {
     id: "group",
-    label: "Беседа",
-    description: "Правила совместного диалога двух персонажей.",
+    labelKey: "settings.nav.group",
+    descriptionKey: "settings.nav.groupDescription",
   },
   {
     id: "speech",
-    label: "Речь",
-    description: "Микрофон, движки распознавания и проверка.",
+    labelKey: "settings.nav.speech",
+    descriptionKey: "settings.nav.speechDescription",
   },
   {
     id: "tts",
-    label: "Озвучка",
-    description: "Локальный Chatterbox Turbo и голос по образцу.",
+    labelKey: "settings.nav.tts",
+    descriptionKey: "settings.nav.ttsDescription",
   },
   {
     id: "credits",
-    label: "Благодарности",
-    description: "Проекты и лицензии, используемые в приложении.",
+    labelKey: "settings.nav.credits",
+    descriptionKey: "settings.nav.creditsDescription",
   },
 ];
 
@@ -501,7 +540,12 @@ function ToggleRow({
 }
 
 function TtsBadgeChip({ badge }: { badge: TtsStatusBadge }) {
-  return <span className={`settings-chip is-${badge.tone}`}>{badge.label}</span>;
+  const t = useT();
+  return (
+    <span className={`settings-chip is-${badge.tone}`}>
+      {badge.labelKey ? t(badge.labelKey, badge.vars) : badge.label}
+    </span>
+  );
 }
 
 function TtsOptionBlock({
@@ -535,6 +579,7 @@ function TtsModelDropdown({
   download: TtsDownloadProgress | null;
   onSelect: (id: TtsModelId) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -571,7 +616,7 @@ function TtsModelDropdown({
 
   return (
     <div className="settings-model-select" ref={rootRef}>
-      <FieldLabel>Модель озвучки</FieldLabel>
+      <FieldLabel>{t("settings.tts.model.label")}</FieldLabel>
       <button
         type="button"
         className={`settings-model-select-trigger${open ? " is-open" : ""}`}
@@ -580,12 +625,20 @@ function TtsModelDropdown({
         onClick={() => setOpen((value) => !value)}
       >
         <span className="settings-row-name">{current.option.label}</span>
-        <span className="settings-chip">{current.option.languageTag}</span>
+        <span className="settings-chip">
+          {current.option.languageTagKey
+            ? t(current.option.languageTagKey)
+            : current.option.languageTag}
+        </span>
         <TtsBadgeChip badge={ttsDownloadBadge(current)} />
         <span className="settings-select-caret" aria-hidden="true" />
       </button>
       {open && (
-        <div className="settings-model-select-menu" role="listbox" aria-label="Модели озвучки">
+        <div
+          className="settings-model-select-menu"
+          role="listbox"
+          aria-label={t("settings.tts.model.listAria")}
+        >
           {rows.map((row) => (
             <button
               key={row.option.id}
@@ -600,10 +653,18 @@ function TtsModelDropdown({
             >
               <span className="settings-model-select-main">
                 <span className="settings-row-name">{row.option.label}</span>
-                <span className="settings-chip">{row.option.languageTag}</span>
+                <span className="settings-chip">
+                  {row.option.languageTagKey
+                    ? t(row.option.languageTagKey)
+                    : row.option.languageTag}
+                </span>
               </span>
               <span className="settings-model-select-meta">
-                {row.active && <span className="settings-chip is-info">выбрана</span>}
+                {row.active && (
+                  <span className="settings-chip is-info">
+                    {t("settings.tts.model.selected")}
+                  </span>
+                )}
                 <TtsBadgeChip badge={ttsDownloadBadge(row)} />
               </span>
             </button>
@@ -775,6 +836,8 @@ function useDialogFocus(
 }
 
 export default function Settings() {
+  const t = useT();
+  const uiLanguage = useUiLanguage();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [customModels, setCustomModels] = useState<string[]>([]);
@@ -1027,7 +1090,9 @@ export default function Settings() {
   const readPreviewSource = async (modelId: string): Promise<ArrayBuffer> => {
     if (!IS_PRERELEASE && modelId === DEFAULT_MODEL_ID) {
       const response = await fetch("/vrm/model.vrm");
-      if (!response.ok) throw new Error("Не удалось прочитать базовую модель");
+      if (!response.ok) {
+        throw new Error(t("settings.model.local.baseReadFailed"));
+      }
       return response.arrayBuffer();
     }
     return base64ToArrayBuffer(await readVrmModelBase64(modelId));
@@ -1048,7 +1113,12 @@ export default function Settings() {
       previewFailedRef.current.add(modelId);
       setPreviewErrors((current) => ({
         ...current,
-        [modelId]: error instanceof Error ? error.message : String(error),
+        [modelId]:
+          error instanceof VrmPreviewError
+            ? t("settings.vrm.error.invalidFile")
+            : error instanceof Error
+              ? error.message
+              : String(error),
       }));
     } finally {
       previewRequestedRef.current.delete(modelId);
@@ -1229,7 +1299,7 @@ export default function Settings() {
       setAvatarCropZoom(1);
       setAvatarCropPos({ x: 0, y: 0 });
     };
-    image.onerror = () => setAvatarError("Не удалось открыть изображение");
+    image.onerror = () => setAvatarError(t("settings.characters.error.openFailed"));
     image.src = avatarCropSource;
   }, [avatarCropSource]);
 
@@ -1286,7 +1356,7 @@ export default function Settings() {
         const stt = await sttStart();
         debug(`test stt status=${stt.status} message=${stt.message}`);
         if (stt.status === "error") {
-          throw new Error(stt.message || "Не удалось запустить локальный STT");
+          throw new Error(stt.message || t("speechError.local.sttFailed"));
         }
         if (runId !== speechTestRunRef.current) return;
         setSttState(stt);
@@ -1303,7 +1373,7 @@ export default function Settings() {
         localTestRecorderRef.current = null;
         if (runId !== speechTestRunRef.current) return;
         if (!wav.byteLength) {
-          throw new Error("Речь не распознана, попробуйте ещё раз");
+          throw new Error(t("speechError.local.noSpeech"));
         }
 
         const text = await transcribeAudio(wav, settings.speech.language);
@@ -1314,11 +1384,16 @@ export default function Settings() {
           setSpeechTestText(text);
           setSpeechTestState("done");
         } else {
-          throw new Error("Речь не распознана, попробуйте ещё раз");
+          throw new Error(t("speechError.local.noSpeech"));
         }
       } catch (error) {
         if (runId !== speechTestRunRef.current) return;
-        const message = error instanceof Error ? error.message : String(error);
+        const message =
+          error instanceof SpeechCaptureError
+            ? t(CAPTURE_ERROR_KEYS[error.code])
+            : error instanceof Error
+              ? error.message
+              : String(error);
         debug(`test error=${message}`);
         setSpeechTestError(message);
         setSpeechTestState("error");
@@ -1328,7 +1403,7 @@ export default function Settings() {
 
     const RecognitionImpl = getSpeechRecognitionConstructor();
     if (!RecognitionImpl) {
-      setSpeechTestError("Распознавание речи недоступно в этом окне");
+      setSpeechTestError(t("speechError.local.unavailable"));
       setSpeechTestState("error");
       return;
     }
@@ -1353,7 +1428,7 @@ export default function Settings() {
     };
     recognition.onerror = (event) => {
       if (runId !== speechTestRunRef.current) return;
-      const message = describeSpeechError(event.error);
+      const message = t(describeSpeechErrorKey(event.error), { code: event.error });
       setSpeechTestError(message);
       if (event.error !== "no-speech" && event.error !== "aborted") {
         setSpeechTestState("error");
@@ -1371,7 +1446,7 @@ export default function Settings() {
     try {
       recognition.start();
     } catch {
-      setSpeechTestError("Не удалось запустить распознавание речи");
+      setSpeechTestError(t("speechError.local.startFailed"));
       setSpeechTestState("error");
     }
   };
@@ -1512,7 +1587,7 @@ export default function Settings() {
     const baseUrl = settings.api.baseUrl.trim();
     const model = settings.api.model.trim();
     if (!baseUrl) {
-      setApiNotice("Укажите Base URL API");
+      setApiNotice(t("settings.model.notice.baseUrlRequired"));
       return;
     }
     setApiBusy(true);
@@ -1522,23 +1597,26 @@ export default function Settings() {
         const models = await apiListModels(baseUrl, settings.api.apiKey);
         setApiModels(models);
         setApiNotice(
-          models.length ? `Найдено моделей: ${models.length}` : "Модели не найдены",
+          models.length
+            ? t("settings.model.notice.modelsFound", { count: models.length })
+            : t("settings.model.notice.noModels"),
         );
       } else {
         if (!model) {
-          setApiNotice("Укажите модель API");
+          setApiNotice(t("settings.model.notice.modelRequired"));
           setApiBusy(false);
           return;
         }
         const reply = await apiChatCompletion(baseUrl, settings.api.apiKey, model, {
-          messages: [{ role: "user", content: "Ответь одним словом: готов" }],
+          messages: [{ role: "user", content: "Reply with one word: ready" }],
         });
-        const preview = reply.trim().slice(0, 80) || "пустой ответ";
-        setApiNotice(`Подключение работает: ${preview}`);
+        const preview =
+          reply.trim().slice(0, 80) || t("settings.model.notice.emptyReply");
+        setApiNotice(t("settings.model.notice.connectionOk", { preview }));
       }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      setApiNotice(`Ошибка: ${detail}`);
+      setApiNotice(`${t("common.error")}: ${detail}`);
     } finally {
       setApiBusy(false);
     }
@@ -1597,7 +1675,7 @@ export default function Settings() {
       await downloadSpeechModel(quant);
       await refreshSpeechState(quant);
       await selectEngine("localParakeet");
-      setSpeechNotice("Модель установлена. Включён локальный Parakeet.");
+      setSpeechNotice(t("settings.speech.notice.modelInstalled"));
     } catch (error) {
       setSpeechNotice(error instanceof Error ? error.message : String(error));
     }
@@ -1608,7 +1686,7 @@ export default function Settings() {
     try {
       await deleteSpeechModel(quant);
       await refreshSpeechState(quant);
-      setSpeechNotice("Модель удалена");
+      setSpeechNotice(t("settings.speech.notice.modelDeleted"));
     } catch (error) {
       setSpeechNotice(error instanceof Error ? error.message : String(error));
     }
@@ -1618,7 +1696,7 @@ export default function Settings() {
     if (quant === settings.speech.localQuant) return;
     await updateSpeech({ localQuant: quant });
     if (sttState.status !== "idle") await stopStt();
-    setSpeechNotice("Версия модели изменена. Сервер перезапустится при следующем включении микрофона.");
+    setSpeechNotice(t("settings.speech.notice.quantChanged"));
   };
 
   const downloadTts = async (modelId: string) => {
@@ -1627,7 +1705,11 @@ export default function Settings() {
     try {
       await downloadTtsModel(modelId);
       await refreshTtsState();
-      setTtsNotice(`${ttsModelOption(modelId).label} установлен.`);
+      setTtsNotice(
+        t("settings.tts.notice.installed", {
+          model: ttsModelOption(modelId).label,
+        }),
+      );
     } catch (error) {
       setTtsNotice(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1643,7 +1725,11 @@ export default function Settings() {
       await stopTts();
       await deleteTtsModel(modelId);
       await refreshTtsState();
-      setTtsNotice(`Модель ${ttsModelOption(modelId).label} удалена.`);
+      setTtsNotice(
+        t("settings.tts.notice.deleted", {
+          model: ttsModelOption(modelId).label,
+        }),
+      );
     } catch (error) {
       setTtsNotice(error instanceof Error ? error.message : String(error));
     }
@@ -1659,7 +1745,7 @@ export default function Settings() {
       referencePath: option.cloning ? settings.tts.referencePath : "",
     });
     setTtsReferenceNotice("");
-    setTtsNotice(`Выбрана модель ${option.label}.`);
+    setTtsNotice(t("settings.tts.notice.selected", { model: option.label }));
   };
 
   const installTtsRunner = async () => {
@@ -1669,7 +1755,7 @@ export default function Settings() {
       const info = await downloadTtsRunner();
       setSettings(await readSettings());
       await refreshTtsState();
-      setTtsNotice(`TTS-раннер установлен: ${info.version}`);
+      setTtsNotice(t("settings.tts.notice.runnerInstalled", { version: info.version }));
     } catch (error) {
       setTtsNotice(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1686,7 +1772,7 @@ export default function Settings() {
       await deleteTtsRunner();
       setSettings(await readSettings());
       await refreshTtsState();
-      setTtsNotice("TTS-раннер удалён.");
+      setTtsNotice(t("settings.tts.notice.runnerDeleted"));
     } catch (error) {
       setTtsNotice(error instanceof Error ? error.message : String(error));
     }
@@ -1694,7 +1780,10 @@ export default function Settings() {
 
   const selectTtsRunner = async () => {
     try {
-      const selected = await open({ multiple: false, title: "Выбрать llama-server" });
+      const selected = await open({
+        multiple: false,
+        title: t("settings.tts.runnerPickTitle"),
+      });
       if (typeof selected === "string") {
         await updateTts({ runnerPath: selected });
         await refreshTtsState();
@@ -1708,7 +1797,12 @@ export default function Settings() {
     try {
       const selected = await open({
         multiple: false,
-        filters: [{ name: "Reference audio", extensions: ["wav", "mp3"] }],
+        filters: [
+          {
+            name: t("settings.tts.reference.filter"),
+            extensions: ["wav", "mp3"],
+          },
+        ],
       });
       if (typeof selected !== "string") return;
       const base64 = await ttsReferenceBase64(selected);
@@ -1716,7 +1810,9 @@ export default function Settings() {
       const duration = await referenceDurationFromBase64(base64, selected);
       setTtsReferenceNotice(
         duration !== null && duration > 10.5
-          ? `Референс ${duration.toFixed(1)} с — для Chatterbox Turbo лучше 5–10 с. Более длинный фрагмент работает, но не даёт лучшего голоса; возьмите чистый отрывок 5–10 с.`
+          ? t("settings.tts.reference.tooLong", {
+              seconds: duration.toFixed(1),
+            })
           : "",
       );
     } catch (error) {
@@ -1769,7 +1865,7 @@ export default function Settings() {
       let status = await ttsStatus();
       if (status.status !== "loaded") status = await ttsStart();
       if (status.status === "error") {
-        throw new Error(status.message || "Не удалось запустить TTS-сервер");
+        throw new Error(status.message || t("settings.tts.error.start"));
       }
       if (run !== ttsTestRunRef.current) return;
       setTtsState(status);
@@ -1823,7 +1919,7 @@ export default function Settings() {
   const addCharacter = () => {
     const character: Character = {
       id: `char-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name: "Новый персонаж",
+      name: t("settings.characters.newName"),
       systemPrompt: DEFAULT_SYSTEM_PROMPT,
       prompt: "",
       examples: "",
@@ -1868,8 +1964,13 @@ export default function Settings() {
     try {
       const path = await open({
         multiple: false,
-        title: "Выбрать модель GGUF",
-        filters: [{ name: "GGUF модели", extensions: ["gguf"] }],
+        title: t("settings.model.local.pickGgufTitle"),
+        filters: [
+          {
+            name: t("settings.model.local.pickGgufFilter"),
+            extensions: ["gguf"],
+          },
+        ],
       });
       if (typeof path === "string") updateSettings({ ggufPath: path });
     } catch (error) {
@@ -1881,7 +1982,7 @@ export default function Settings() {
     try {
       const path = await open({
         multiple: false,
-        title: "Выбрать llama-server",
+        title: t("settings.model.local.pickRunnerTitle"),
       });
       if (typeof path === "string") updateSettings({ runnerPath: path });
     } catch (error) {
@@ -1893,8 +1994,13 @@ export default function Settings() {
     try {
       const path = await open({
         multiple: false,
-        title: "Выбрать mmproj (vision projector)",
-        filters: [{ name: "Модели зрения", extensions: ["gguf"] }],
+        title: t("settings.model.local.pickMmprojTitle"),
+        filters: [
+          {
+            name: t("settings.model.local.pickMmprojFilter"),
+            extensions: ["gguf"],
+          },
+        ],
       });
       if (typeof path === "string") updateSettings({ mmprojPath: path });
     } catch (error) {
@@ -1904,7 +2010,7 @@ export default function Settings() {
 
   const loadModel = async () => {
     setLoading(true);
-    setStatus({ status: "loading", message: "Загрузка модели…" });
+    setStatus({ status: "loading", message: t("settings.model.local.loading") });
     try {
       setStatus(await startModel());
     } catch (error) {
@@ -1966,7 +2072,12 @@ export default function Settings() {
       await refreshVrmModels();
       setPreviewProgress({ done: 0, total: sources.length });
       for (const [index, source] of sources.entries()) {
-        setModelNotice(`Готовим превью ${index + 1} из ${sources.length}…`);
+        setModelNotice(
+          t("settings.vrm.notice.preparing", {
+            done: index + 1,
+            total: sources.length,
+          }),
+        );
         try {
           await persistPreview(source.id, source.buffer);
           previewFailedRef.current.delete(source.id);
@@ -1989,8 +2100,10 @@ export default function Settings() {
       setPreviewProgress(null);
       setModelNotice(
         sources.length === 1
-          ? `Модель «${sources[0].id.replace(/\.vrm$/i, "")}» загружена`
-          : `Загружено моделей: ${sources.length}`,
+          ? t("settings.vrm.notice.uploadedOne", {
+              name: sources[0].id.replace(/\.vrm$/i, ""),
+            })
+          : t("settings.vrm.notice.uploadedMany", { count: sources.length }),
       );
     } catch (error) {
       for (const source of sources) previewRequestedRef.current.delete(source.id);
@@ -2026,8 +2139,10 @@ export default function Settings() {
       await readCharacters().then(setCharacters).catch(() => {});
       setModelNotice(
         result === oldName
-          ? "Имя модели не изменилось"
-          : `Модель переименована в «${result.replace(/\.vrm$/i, "")}»`,
+          ? t("settings.vrm.notice.nameUnchanged")
+          : t("settings.vrm.notice.renamed", {
+              name: result.replace(/\.vrm$/i, ""),
+            }),
       );
     } catch (error) {
       setModelNotice(error instanceof Error ? error.message : String(error));
@@ -2039,7 +2154,9 @@ export default function Settings() {
   const removeVrmModel = async (name: string) => {
     if (
       !window.confirm(
-        `Удалить модель «${name.replace(/\.vrm$/i, "")}»? Она будет откреплена от всех персонажей.`,
+        t("settings.vrm.confirmDelete", {
+          name: name.replace(/\.vrm$/i, ""),
+        }),
       )
     ) {
       return;
@@ -2048,7 +2165,7 @@ export default function Settings() {
       await deleteVrmModel(name);
       await refreshVrmModels();
       await readCharacters().then(setCharacters).catch(() => {});
-      setModelNotice("Модель удалена");
+      setModelNotice(t("settings.vrm.notice.deleted"));
     } catch (error) {
       setModelNotice(error instanceof Error ? error.message : String(error));
     }
@@ -2117,7 +2234,7 @@ export default function Settings() {
       await writeCharacterBackgrounds(characterId, next);
     } catch (error) {
       console.error("Не удалось сохранить фоны персонажа", error);
-      setBackgroundNotice("Не удалось сохранить фоны персонажа");
+      setBackgroundNotice(t("settings.backgrounds.notice.saveFailed"));
     }
   };
 
@@ -2188,9 +2305,9 @@ export default function Settings() {
       void (async () => {
         try {
           const bytes = await dataUrlBytes(canvas.toDataURL("image/jpeg", 0.82));
-          await saveBackground("Новый фон", bytes);
+          await saveBackground(t("background.newName"), bytes);
           await refreshBackgrounds();
-          setBackgroundNotice("Фон добавлен в библиотеку");
+          setBackgroundNotice(t("settings.backgrounds.notice.added"));
           setBackgroundCropSource(null);
         } catch (error) {
           setBackgroundNotice(error instanceof Error ? error.message : String(error));
@@ -2209,7 +2326,7 @@ export default function Settings() {
     try {
       const next = await renameBackground(id, name);
       await refreshBackgrounds();
-      setBackgroundNotice(`Фон переименован в «${next}»`);
+      setBackgroundNotice(t("settings.backgrounds.notice.renamed", { name: next }));
     } catch (error) {
       setBackgroundNotice(error instanceof Error ? error.message : String(error));
     } finally {
@@ -2220,7 +2337,9 @@ export default function Settings() {
   const removeBackground = async (item: BackgroundInfo) => {
     if (
       !window.confirm(
-        `Удалить фон «${item.name || "Без имени"}»? Он будет откреплён от всех персонажей.`,
+        t("settings.backgrounds.confirmDelete", {
+          name: item.name || t("common.unnamed"),
+        }),
       )
     ) {
       return;
@@ -2228,7 +2347,7 @@ export default function Settings() {
     try {
       await deleteBackground(item.id);
       await refreshBackgrounds();
-      setBackgroundNotice("Фон удалён из библиотеки");
+      setBackgroundNotice(t("settings.backgrounds.notice.deleted"));
     } catch (error) {
       setBackgroundNotice(error instanceof Error ? error.message : String(error));
     }
@@ -2262,13 +2381,14 @@ export default function Settings() {
     event.target.value = "";
     if (!file || !selectedId) return;
     if (!file.type.startsWith("image/")) {
-      setAvatarError("Нужен файл изображения");
+      setAvatarError(t("settings.characters.error.imageRequired"));
       return;
     }
     setAvatarError("");
 
     const reader = new FileReader();
-    reader.onerror = () => setAvatarError("Не удалось прочитать файл");
+    reader.onerror = () =>
+      setAvatarError(t("settings.characters.error.readFailed"));
     reader.onload = () => setAvatarCropSource(String(reader.result));
     reader.readAsDataURL(file);
   };
@@ -2299,14 +2419,15 @@ export default function Settings() {
   const applyAvatarCrop = () => {
     if (!avatarCropSource || !avatarCropSize) return;
     const image = new Image();
-    image.onerror = () => setAvatarError("Не удалось подготовить аватарку");
+    image.onerror = () =>
+      setAvatarError(t("settings.characters.error.avatarFailed"));
     image.onload = () => {
       const canvas = document.createElement("canvas");
       canvas.width = AVATAR_OUTPUT_W;
       canvas.height = AVATAR_OUTPUT_H;
       const ctx = canvas.getContext("2d");
       if (!ctx) {
-        setAvatarError("Не удалось подготовить аватарку");
+        setAvatarError(t("settings.characters.error.avatarFailed"));
         return;
       }
       ctx.fillStyle = "#ffffff";
@@ -2336,26 +2457,28 @@ export default function Settings() {
 
   const clearSelectedChat = async () => {
     if (!selectedId) return;
-    const name = characters.find((item) => item.id === selectedId)?.name ?? "персонажа";
-    if (!window.confirm(`Полностью удалить историю чата «${name}»?`)) return;
+    const name =
+      characters.find((item) => item.id === selectedId)?.name ??
+      t("settings.characters.fallbackName");
+    if (!window.confirm(t("settings.characters.confirmClear", { name }))) return;
     try {
       await clearChat(selectedId);
-      setChatNotice("История чата очищена");
+      setChatNotice(t("settings.characters.notice.cleared"));
     } catch (error) {
       console.error("Не удалось очистить чат", error);
-      setChatNotice("Не удалось очистить чат");
+      setChatNotice(t("settings.characters.notice.clearFailed"));
     }
   };
 
   const deleteGroupChat = async (key: string) => {
-    if (!window.confirm("Удалить историю этой беседы?")) return;
+    if (!window.confirm(t("settings.group.confirmDelete"))) return;
     try {
       await clearChat(key);
       setGroupChats((current) => current.filter((item) => item.key !== key));
-      setGroupNotice("История беседы удалена");
+      setGroupNotice(t("settings.group.notice.deleted"));
     } catch (error) {
       console.error("Не удалось удалить беседу", error);
-      setGroupNotice("Не удалось удалить беседу");
+      setGroupNotice(t("settings.group.notice.deleteFailed"));
     }
   };
 
@@ -2364,9 +2487,19 @@ export default function Settings() {
     setUpdateNotice("");
     try {
       const info = await checkForUpdates();
-      setUpdateNotice(info ? `Доступна версия ${info.version}` : "Обновлений нет");
+      setUpdateNotice(
+        info
+          ? t("settings.general.updates.available", { version: info.version })
+          : t("settings.updates.none"),
+      );
     } catch (error) {
-      setUpdateNotice(error instanceof Error ? error.message : String(error));
+      setUpdateNotice(
+        error instanceof UpdateError
+          ? t("updateError.unavailable")
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
     } finally {
       setUpdateBusy(false);
     }
@@ -2377,13 +2510,27 @@ export default function Settings() {
     setUpdateNotice("");
     try {
       await installAvailableUpdate();
-      setUpdateNotice("Обновление установлено. Перезапустите приложение.");
+      setUpdateNotice(t("settings.updates.installed"));
     } catch (error) {
-      setUpdateNotice(error instanceof Error ? error.message : String(error));
+      setUpdateNotice(
+        error instanceof UpdateError
+          ? t("updateError.unavailable")
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
     } finally {
       setUpdateBusy(false);
     }
   };
+
+  const locale = uiLanguage === "ru" ? "ru-RU" : "en-US";
+  const groupLengthLabels = Object.fromEntries(
+    GROUP_LENGTHS.map((value) => [value, t(GROUP_LENGTH_LABELS[value])]),
+  ) as Record<GroupResponseLength, string>;
+  const modelModeLabels = Object.fromEntries(
+    MODEL_MODES.map((value) => [value, t(MODEL_MODE_LABELS[value])]),
+  ) as Record<ModelMode, string>;
 
   const selected = characters.find((character) => character.id === selectedId) ?? null;
   const characterBackgroundState = selected
@@ -2419,11 +2566,11 @@ export default function Settings() {
       >
         {localEngine
           ? speechRuntime?.available && isLocalSpeechSupported()
-            ? "Parakeet готов"
-            : "Parakeet недоступен"
+            ? t("settings.badge.parakeetReady")
+            : t("settings.badge.parakeetUnavailable")
           : getSpeechRecognitionConstructor()
-            ? "Web Speech доступен"
-            : "Web Speech недоступен"}
+            ? t("settings.badge.webSpeechReady")
+            : t("settings.badge.webSpeechUnavailable")}
       </StatusChip>
     ) : null;
 
@@ -2432,10 +2579,10 @@ export default function Settings() {
       <aside className="settings-sidebar">
         <div className="settings-brand">
           <span className="settings-brand-mark" aria-hidden="true" />
-          <h1 className="settings-brand-title">Настройки</h1>
+          <h1 className="settings-brand-title">{t("settings.title")}</h1>
         </div>
 
-        <nav className="settings-nav" aria-label="Разделы настроек">
+        <nav className="settings-nav" aria-label={t("settings.navAria")}>
           {SECTIONS.map((item) => (
             <button
               key={item.id}
@@ -2445,7 +2592,7 @@ export default function Settings() {
               className={`settings-nav-item${section === item.id ? " is-active" : ""}`}
             >
               <span className="settings-nav-dot" aria-hidden="true" />
-              <span>{item.label}</span>
+              <span>{t(item.labelKey)}</span>
             </button>
           ))}
         </nav>
@@ -2454,27 +2601,33 @@ export default function Settings() {
           <Button
             variant="ghost"
             className="settings-data-button"
-            title="Открыть папку с данными приложения"
+            title={t("settings.dataFolderTitle")}
             onClick={() => {
               setDataDirError("");
               void openDataDir().catch(() =>
-                setDataDirError("Не удалось открыть папку"),
+                setDataDirError(t("settings.dataFolderError")),
               );
             }}
           >
-            Папка данных
+            {t("settings.dataFolder")}
           </Button>
           {dataDirError && <p className="settings-error-text">{dataDirError}</p>}
           <span className="settings-version">
-            {appVersion ? `Версия ${appVersion}` : "Версия …"}
+            {appVersion
+              ? t("settings.version", { version: appVersion })
+              : t("settings.versionLoading")}
           </span>
         </div>
       </aside>
 
       <main className="settings-main settings-scroll">
         <SectionHeader
-          title={section === "model" ? "Модель и API" : activeSection.label}
-          description={activeSection.description}
+          title={
+            section === "model"
+              ? t("settings.sectionHeader.model")
+              : t(activeSection.labelKey)
+          }
+          description={t(activeSection.descriptionKey)}
           badge={sectionBadge}
         />
 
@@ -2483,29 +2636,33 @@ export default function Settings() {
             <div className="settings-stack">
               {IS_PRERELEASE && (
                 <Card
-                  title="Обновления"
-                  description={`Текущая версия: ${appVersion || "…"}`}
+                  title={t("settings.general.updates.title")}
+                  description={t("settings.general.updates.currentVersion", {
+                    version: appVersion || "…",
+                  })}
                   action={
                     <Button
                       variant="secondary"
                       disabled={updateBusy}
                       onClick={() => void manualUpdateCheck()}
                     >
-                      Проверить
+                      {t("settings.general.updates.check")}
                     </Button>
                   }
                 >
                   {updateInfo ? (
                     <Notice tone="error">
                       <p className="settings-notice-title">
-                        Доступна версия {updateInfo.version}
+                        {t("settings.general.updates.available", {
+                          version: updateInfo.version,
+                        })}
                       </p>
                       {updateInfo.notes && (
                         <p className="settings-notice-text">{updateInfo.notes}</p>
                       )}
                     </Notice>
                   ) : (
-                    <Helper>У вас актуальная версия.</Helper>
+                    <Helper>{t("settings.general.updates.upToDate")}</Helper>
                   )}
                   <div className="settings-actions mt-3">
                     <Button
@@ -2513,15 +2670,36 @@ export default function Settings() {
                       disabled={updateBusy || !updateInfo}
                       onClick={() => void installUpdate()}
                     >
-                      Скачать и установить
+                      {t("settings.general.updates.install")}
                     </Button>
                   </div>
                   {updateNotice && <div className="mt-3"><Notice>{updateNotice}</Notice></div>}
                 </Card>
               )}
 
-              <Card title="Внешний вид" description="Чат, навбар и поведение модели.">
-                <FieldLabel>Тема</FieldLabel>
+              <Card
+                title={t("settings.general.appearance.title")}
+                description={t("settings.general.appearance.description")}
+              >
+                <FieldLabel>{t("settings.general.language.label")}</FieldLabel>
+                <Segmented
+                  values={["en", "ru"] as UiLanguage[]}
+                  value={uiLanguage}
+                  onChange={(next) => {
+                    setSettings((current) => ({ ...current, uiLanguage: next }));
+                    void writeUiLanguage(next).catch((error) =>
+                      console.error("Не удалось сохранить язык интерфейса", error),
+                    );
+                  }}
+                  labels={{ en: "English", ru: "Русский" }}
+                />
+                <Helper className="mt-2">
+                  {t("settings.general.language.helper")}
+                </Helper>
+
+                <div className="settings-divider" />
+
+                <FieldLabel>{t("settings.general.theme.label")}</FieldLabel>
                 <Segmented
                   values={["light", "dark"] as Theme[]}
                   value={settings.theme ?? "light"}
@@ -2531,52 +2709,52 @@ export default function Settings() {
                       console.error("Не удалось сохранить тему", error),
                     );
                   }}
-                  labels={{ light: "Светлая", dark: "Тёмная" }}
+                  labels={{
+                    light: t("settings.general.theme.light"),
+                    dark: t("settings.general.theme.dark"),
+                  }}
                 />
                 <Helper className="mt-2">
-                  Светлая тема используется по умолчанию. Выбор применяется ко всем окнам.
+                  {t("settings.general.theme.helper")}
                 </Helper>
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Внешний вид чата</FieldLabel>
+                <FieldLabel>{t("settings.general.chatAppearance.label")}</FieldLabel>
                 <Segmented
                   values={["default", "glass", "bubbles"] as ChatAppearance[]}
                   value={settings.chatAppearance ?? "default"}
                   onChange={(next) => void updateSettings({ chatAppearance: next })}
                   labels={{
-                    default: "Дефолт",
-                    glass: "Стекло",
-                    bubbles: "Только баблы",
+                    default: t("settings.general.chatAppearance.default"),
+                    glass: t("settings.general.chatAppearance.glass"),
+                    bubbles: t("settings.general.chatAppearance.bubbles"),
                   }}
                 />
                 <Helper className="mt-2">
-                  Дефолт — белая карточка чата. Стекло — полупрозрачная карточка с размытием.
-                  Только баблы — прозрачная область, видны сообщения и поле ввода.
+                  {t("settings.general.chatAppearance.helper")}
                 </Helper>
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Видимость навбара</FieldLabel>
+                <FieldLabel>{t("settings.general.navbarVisibility.label")}</FieldLabel>
                 <Segmented
                   values={["always", "hover", "hidden"] as NavbarVisibility[]}
                   value={settings.navbarVisibility ?? "always"}
                   onChange={(next) => void updateSettings({ navbarVisibility: next })}
                   labels={{
-                    always: "Всегда",
-                    hover: "По ховеру",
-                    hidden: "Скрыть",
+                    always: t("settings.general.navbarVisibility.always"),
+                    hover: t("settings.general.navbarVisibility.hover"),
+                    hidden: t("settings.general.navbarVisibility.hidden"),
                   }}
                 />
                 <Helper className="mt-2">
-                  Всегда — navbar виден постоянно. По ховеру — появляется при движении мыши
-                  и скрывается через 15 секунд. Скрыть — открывается кнопкой «три точки»,
-                  скрывается через 35 секунд или при уходе курсора.
+                  {t("settings.general.navbarVisibility.helper")}
                 </Helper>
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Кнопки навбара</FieldLabel>
+                <FieldLabel>{t("settings.general.navbarButtons.label")}</FieldLabel>
                 <div className="settings-toggle-grid mt-2">
                   {NAVBAR_BUTTONS.map((button) => {
                     const locked = isLockedNavbarButton(button.id);
@@ -2587,17 +2765,21 @@ export default function Settings() {
                     return (
                       <InlineToggle
                         key={button.id}
-                        label={button.label}
+                        label={t(button.labelKey)}
                         checked={checked}
                         disabled={locked}
-                        note={locked ? "всегда" : undefined}
+                        note={
+                          locked
+                            ? t("settings.general.navbarButtons.locked")
+                            : undefined
+                        }
                         onChange={(value) => toggleNavbarButton(button.id, value)}
                       />
                     );
                   })}
                 </div>
                 <Helper className="mt-2">
-                  Чат, настройки и питание модели остаются доступными всегда.
+                  {t("settings.general.navbarButtons.helper")}
                 </Helper>
 
                 <div className="settings-divider" />
@@ -2605,8 +2787,8 @@ export default function Settings() {
                 <div className="settings-toggle-list">
                   <div>
                     <ToggleRow
-                      label="Танцевать по системному звуку"
-                      description="Слушает звук других приложений через macOS и включает танец только при устойчивом ритме. Видео не записывается."
+                      label={t("settings.general.systemAudio.label")}
+                      description={t("settings.general.systemAudio.description")}
                       checked={settings.systemAudioDance ?? false}
                       onChange={(value) => void toggleSystemAudioDance(value)}
                     />
@@ -2621,42 +2803,55 @@ export default function Settings() {
                         }
                       >
                         {systemAudioState?.error
-                          ? `Ошибка: ${systemAudioState.error}. Возможно, нужно разрешить «Запись экрана» в настройках macOS и перезапустить приложение.`
+                          ? t("settings.general.systemAudio.error", {
+                              error: systemAudioState.error,
+                            })
                           : systemAudioState?.running &&
                               Date.now() - systemAudioChunkAtRef.current > 8000
-                            ? "Подключено, но звук не поступает. Проверьте разрешение «Запись экрана и системного звука» в настройках macOS."
+                            ? t("settings.general.systemAudio.notReceiving")
                             : systemAudioState?.running
-                              ? `Слушает системный звук (чанков: ${systemAudioState.chunks}).`
-                              : "Подключение к системному звуку…"}
+                              ? t("settings.general.systemAudio.connected", {
+                                  chunks: systemAudioState.chunks,
+                                })
+                              : t("settings.general.systemAudio.connecting")}
                       </Notice>
                     )}
                   </div>
                   <ToggleRow
-                    label="Ручной режим музыки"
-                    description="Принудительно включает танцевальное состояние для живой модели. Полезно для проверки анимации."
+                    label={t("settings.general.manualMusic.label")}
+                    description={t("settings.general.manualMusic.description")}
                     checked={settings.manualMusic ?? false}
                     onChange={(value) => void updateSettings({ manualMusic: value })}
                   />
                 </div>
               </Card>
 
-              <Card title="Параметры запуска" description="Что происходит при старте приложения.">
+              <Card
+                title={t("settings.general.startup.title")}
+                description={t("settings.general.startup.description")}
+              >
                 <div className="settings-toggle-list">
                   <ToggleRow
-                    label="Запускать при старте системы"
-                    description="Регистрирует приложение в автозапуске macOS"
+                    label={t("settings.general.startup.launchAtLogin.label")}
+                    description={t(
+                      "settings.general.startup.launchAtLogin.description",
+                    )}
                     checked={settings.launchAtLogin ?? false}
                     onChange={(value) => void updateSettings({ launchAtLogin: value })}
                   />
                   <ToggleRow
-                    label="Запускать с открытым чатом"
-                    description="Сразу показывает панель чата"
+                    label={t("settings.general.startup.startWithChat.label")}
+                    description={t(
+                      "settings.general.startup.startWithChat.description",
+                    )}
                     checked={settings.startWithChat ?? false}
                     onChange={(value) => void updateSettings({ startWithChat: value })}
                   />
                   <ToggleRow
-                    label="Запускать с 3д моделью"
-                    description="То же, что запуск без ИИ: жёлтая кнопка питания"
+                    label={t("settings.general.startup.startWithModel.label")}
+                    description={t(
+                      "settings.general.startup.startWithModel.description",
+                    )}
                     checked={settings.startWithModel ?? false}
                     onChange={(value) =>
                       void updateSettings(
@@ -2667,8 +2862,10 @@ export default function Settings() {
                     }
                   />
                   <ToggleRow
-                    label="Запускать локальную модель при старте приложения"
-                    description="Загружает GGUF локальным раннером (взаимоисключающе с «3д моделью»)"
+                    label={t("settings.general.startup.startLocalModel.label")}
+                    description={t(
+                      "settings.general.startup.startLocalModel.description",
+                    )}
                     checked={settings.startLocalModel ?? false}
                     onChange={(value) =>
                       void updateSettings(
@@ -2685,39 +2882,44 @@ export default function Settings() {
 
           {section === "model" && (
             <div className="settings-stack">
-              <Card title="Использовать" description="Выберите источник ответов.">
+              <Card
+                title={t("settings.model.use.title")}
+                description={t("settings.model.use.description")}
+              >
                 <Segmented
                   values={MODEL_MODES}
                   value={settings.modelMode ?? "local"}
-                  labels={MODEL_MODE_LABELS}
+                  labels={modelModeLabels}
                   onChange={(modelMode) => updateSettings({ modelMode })}
                 />
               </Card>
 
               <Card
-                title="Локальная модель"
-                description="Файлы, раннер и параметры генерации."
+                title={t("settings.model.local.title")}
+                description={t("settings.model.local.description")}
                 className={(settings.modelMode ?? "local") === "local" ? "is-current" : ""}
               >
-                <FieldLabel>Файл GGUF</FieldLabel>
+                <FieldLabel>{t("settings.model.local.gguf")}</FieldLabel>
                 <div className="settings-field-row">
                   <input
                     readOnly
                     value={fileName}
-                    placeholder="Модель не выбрана"
+                    placeholder={t("settings.model.local.noFile")}
                     className="settings-input"
                   />
-                  <Button onClick={() => void pickGguf()}>Выбрать…</Button>
+                  <Button onClick={() => void pickGguf()}>{t("common.choose")}</Button>
                 </div>
                 {settings.ggufPath && (
                   <Helper tone={ggufExists ? "success" : "error"}>
-                    {ggufExists ? "Файл найден" : "Файл не найден"}
+                    {ggufExists
+                      ? t("settings.model.local.fileFound")
+                      : t("settings.model.local.fileMissing")}
                   </Helper>
                 )}
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Размер контекста</FieldLabel>
+                <FieldLabel>{t("settings.model.local.context")}</FieldLabel>
                 <select
                   value={settings.contextSize}
                   onChange={(event) =>
@@ -2727,33 +2929,40 @@ export default function Settings() {
                 >
                   {CONTEXT_SIZES.map((size) => (
                     <option key={size} value={size}>
-                      {size.toLocaleString("ru-RU")} токенов
+                      {t(
+                        size === 1
+                          ? "settings.model.local.contextOptionOne"
+                          : "settings.model.local.contextOption",
+                        { size: size.toLocaleString(locale) },
+                      )}
                     </option>
                   ))}
                 </select>
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Путь к llama-server</FieldLabel>
+                <FieldLabel>{t("settings.model.local.runnerPath")}</FieldLabel>
                 <div className="settings-field-row">
                   <input
                     readOnly
                     value={settings.runnerPath}
                     title={settings.runnerPath}
-                    placeholder="Укажите бинарник llama-server"
+                    placeholder={t("settings.model.local.runnerPlaceholder")}
                     className="settings-input"
                   />
-                  <Button onClick={() => void pickRunner()}>Выбрать…</Button>
+                  <Button onClick={() => void pickRunner()}>{t("common.choose")}</Button>
                 </div>
                 {settings.runnerPath && (
                   <Helper tone={runnerExists ? "success" : "error"}>
-                    {runnerExists ? "Бинарник найден" : "Бинарник не найден"}
+                    {runnerExists
+                      ? t("settings.model.local.runnerFound")
+                      : t("settings.model.local.runnerMissing")}
                   </Helper>
                 )}
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Порт</FieldLabel>
+                <FieldLabel>{t("settings.model.local.port")}</FieldLabel>
                 <input
                   type="number"
                   min={1}
@@ -2762,7 +2971,7 @@ export default function Settings() {
                   onChange={(event) => {
                     const port = clamp(Number(event.target.value) || 8081, 1, 65535);
                     if (port === settings.tts.port || port === settings.speech.sttPort) {
-                      setModelNotice("Порт LLM должен отличаться от портов TTS и STT.");
+                      setModelNotice(t("settings.model.local.portConflict"));
                       return;
                     }
                     updateSettings({ port });
@@ -2772,7 +2981,7 @@ export default function Settings() {
 
                 <div className="settings-divider" />
 
-                <FieldLabel>KV-кэш</FieldLabel>
+                <FieldLabel>{t("settings.model.local.kvCache")}</FieldLabel>
                 <Segmented
                   values={KV_CACHES}
                   value={settings.kvCache}
@@ -2781,7 +2990,7 @@ export default function Settings() {
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Размышления</FieldLabel>
+                <FieldLabel>{t("settings.model.local.reasoning")}</FieldLabel>
                 <Segmented
                   values={REASONINGS}
                   value={settings.reasoning}
@@ -2791,26 +3000,26 @@ export default function Settings() {
                 <div className="settings-divider" />
 
                 <ToggleRow
-                  label="Поддержка изображений (vision)"
-                  description="Включает отправку скриншотов в локальную модель"
+                  label={t("settings.model.local.vision")}
+                  description={t("settings.model.local.visionDescription")}
                   checked={settings.localVision ?? false}
                   onChange={(value) => void updateSettings({ localVision: value })}
                 />
                 {settings.localVision && (
                   <div className="mt-3">
-                    <FieldLabel>Файл mmproj (vision projector)</FieldLabel>
+                    <FieldLabel>{t("settings.model.local.mmproj")}</FieldLabel>
                     <div className="settings-field-row">
                       <input
                         readOnly
                         value={settings.mmprojPath ?? ""}
                         title={settings.mmprojPath ?? ""}
-                        placeholder="Выберите mmproj-файл"
+                        placeholder={t("settings.model.local.mmprojPlaceholder")}
                         className="settings-input"
                       />
-                      <Button onClick={() => void pickMmproj()}>Выбрать…</Button>
+                      <Button onClick={() => void pickMmproj()}>{t("common.choose")}</Button>
                     </div>
                     <Helper className="mt-1">
-                      Передаётся llama-server через --mmproj. После выбора перезагрузите модель.
+                      {t("settings.model.local.mmprojHelper")}
                     </Helper>
                   </div>
                 )}
@@ -2821,11 +3030,13 @@ export default function Settings() {
                     disabled={loading || !settings.ggufPath || !runnerExists}
                     onClick={() => void loadModel()}
                   >
-                    {status.status === "loaded" ? "Перезагрузить" : "Загрузить"}
+                    {status.status === "loaded"
+                      ? t("settings.model.local.reload")
+                      : t("settings.model.local.load")}
                   </Button>
                   {status.status !== "idle" && (
                     <Button disabled={loading} onClick={() => void unloadModel()}>
-                      Остановить
+                      {t("common.stop")}
                     </Button>
                   )}
                 </div>
@@ -2839,17 +3050,19 @@ export default function Settings() {
                           : "neutral"
                     }
                   >
-                    {status.status === "idle" ? "Модель не загружена" : status.message}
+                    {status.status === "idle"
+                      ? t("settings.model.local.notLoaded")
+                      : status.message}
                   </Notice>
                 )}
               </Card>
 
               <Card
-                title="Подключение по API"
-                description="Провайдер, ключ и проверка соединения."
+                title={t("settings.model.api.title")}
+                description={t("settings.model.api.description")}
                 className={(settings.modelMode ?? "local") === "api" ? "is-current" : ""}
               >
-                <FieldLabel>Пресет</FieldLabel>
+                <FieldLabel>{t("settings.model.api.preset")}</FieldLabel>
                 <select
                   value=""
                   onChange={(event) => {
@@ -2863,10 +3076,10 @@ export default function Settings() {
                   }}
                   className="settings-select"
                 >
-                  <option value="">Выбрать провайдера…</option>
+                  <option value="">{t("settings.model.api.presetPlaceholder")}</option>
                   {API_PRESETS.map((item) => (
                     <option key={item.label} value={item.label}>
-                      {item.label}
+                      {item.labelKey ? t(item.labelKey) : item.label}
                     </option>
                   ))}
                 </select>
@@ -2881,12 +3094,12 @@ export default function Settings() {
                   className="settings-input"
                 />
                 <Helper className="mt-1">
-                  Суффикс /chat/completions добавляется автоматически.
+                  {t("settings.model.api.baseUrlSuffix")}
                 </Helper>
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Модель</FieldLabel>
+                <FieldLabel>{t("settings.model.api.model")}</FieldLabel>
                 {apiModels.length > 0 && (
                   <select
                     value=""
@@ -2895,7 +3108,7 @@ export default function Settings() {
                     }}
                     className="settings-select mb-2"
                   >
-                    <option value="">Выбрать из списка…</option>
+                    <option value="">{t("settings.model.api.modelPlaceholder")}</option>
                     {apiModels.map((id) => (
                       <option key={id} value={id}>
                         {id}
@@ -2912,7 +3125,7 @@ export default function Settings() {
 
                 <div className="settings-divider" />
 
-                <FieldLabel>API-ключ</FieldLabel>
+                <FieldLabel>{t("settings.model.api.key")}</FieldLabel>
                 <div className="settings-field-row">
                   <input
                     type={showApiKey ? "text" : "password"}
@@ -2922,11 +3135,13 @@ export default function Settings() {
                     className="settings-input"
                   />
                   <Button onClick={() => setShowApiKey((value) => !value)}>
-                    {showApiKey ? "Скрыть" : "Показать"}
+                    {showApiKey
+                      ? t("settings.model.api.hide")
+                      : t("settings.model.api.show")}
                   </Button>
                 </div>
                 <Helper className="mt-1">
-                  Для локальных серверов ключ можно оставить пустым. Хранится в settings.json.
+                  {t("settings.model.api.keyHelper")}
                 </Helper>
 
                 <div className="settings-actions mt-4">
@@ -2939,17 +3154,23 @@ export default function Settings() {
                     }
                     onClick={() => void runApiCheck(false)}
                   >
-                    Проверить подключение
+                    {t("settings.model.api.test")}
                   </Button>
                   <Button
                     disabled={apiBusy || !settings.api?.baseUrl?.trim()}
                     onClick={() => void runApiCheck(true)}
                   >
-                    Получить модели
+                    {t("settings.model.api.fetchModels")}
                   </Button>
                 </div>
                 {apiNotice && (
-                  <Notice tone={apiNotice.startsWith("Ошибка") ? "error" : "success"}>
+                  <Notice
+                    tone={
+                      apiNotice.startsWith(t("common.error"))
+                        ? "error"
+                        : "success"
+                    }
+                  >
                     {apiNotice}
                   </Notice>
                 )}
@@ -2957,8 +3178,8 @@ export default function Settings() {
                 <div className="settings-divider" />
 
                 <ToggleRow
-                  label="Поддержка изображений (vision)"
-                  description="Отправлять скриншоты в модель через API"
+                  label={t("settings.model.api.vision")}
+                  description={t("settings.model.api.visionDescription")}
                   checked={settings.apiVision ?? false}
                   onChange={(value) => void updateSettings({ apiVision: value })}
                 />
@@ -2969,8 +3190,12 @@ export default function Settings() {
           {section === "vrm" && (
             <div className="settings-stack">
               <Card
-                title="Библиотека моделей"
-                action={<Button onClick={() => vrmFileInputRef.current?.click()}>Загрузить…</Button>}
+                title={t("settings.vrm.title")}
+                action={
+                  <Button onClick={() => vrmFileInputRef.current?.click()}>
+                    {t("common.upload")}
+                  </Button>
+                }
               >
                 <input
                   ref={vrmFileInputRef}
@@ -2982,13 +3207,20 @@ export default function Settings() {
                 />
                 {modelNotice && <Notice>{modelNotice}</Notice>}
                 {previewProgress && (
-                  <Helper>Готовим превью {previewProgress.done}/{previewProgress.total}…</Helper>
+                  <Helper>
+                    {t("settings.vrm.preparing", {
+                      done: previewProgress.done,
+                      total: previewProgress.total,
+                    })}
+                  </Helper>
                 )}
 
                 <div className="settings-media-grid">
                   {Array.from(new Set([DEFAULT_MODEL_ID, ...customModels])).map((name) => {
                     const builtin = name === DEFAULT_MODEL_ID;
-                    const label = builtin ? "Базовая модель" : name.replace(/\.vrm$/i, "");
+                    const label = builtin
+                      ? t("settings.vrm.builtin")
+                      : name.replace(/\.vrm$/i, "");
                     const preview = previews[name];
                     const error = previewErrors[name];
                     const usage = builtin
@@ -3008,7 +3240,9 @@ export default function Settings() {
                             />
                           ) : (
                             <div className="settings-media-placeholder">
-                              {previewProgress ? "Рендер…" : "Нет превью"}
+                              {previewProgress
+                                ? t("settings.vrm.rendering")
+                                : t("settings.vrm.noPreview")}
                             </div>
                           )}
                           {error && (
@@ -3018,11 +3252,13 @@ export default function Settings() {
                               className="settings-media-badge is-action"
                               title={error}
                             >
-                              Повторить
+                              {t("common.retry")}
                             </button>
                           )}
                           {usage > 0 && (
-                            <span className="settings-media-badge">{usage} перс.</span>
+                            <span className="settings-media-badge">
+                              {t("common.usage", { count: usage })}
+                            </span>
                           )}
                         </div>
                         <div className="settings-media-footer">
@@ -3043,10 +3279,10 @@ export default function Settings() {
                                   variant="secondary"
                                   onClick={() => void commitRename(name)}
                                 >
-                                  Ок
+                                  {t("common.ok")}
                                 </Button>
                                 <Button variant="ghost" onClick={() => setRenamingModel(null)}>
-                                  Отмена
+                                  {t("common.cancel")}
                                 </Button>
                               </div>
                             </>
@@ -3064,13 +3300,13 @@ export default function Settings() {
                                       setRenameDraft(label);
                                     }}
                                   >
-                                    Имя
+                                    {t("common.name")}
                                   </Button>
                                   <Button
                                     variant="danger"
                                     onClick={() => void removeVrmModel(name)}
                                   >
-                                    Удалить
+                                    {t("common.delete")}
                                   </Button>
                                 </div>
                               )}
@@ -3082,9 +3318,7 @@ export default function Settings() {
                   })}
                 </div>
                 {customModels.length === 0 && (
-                  <Notice>
-                    Загрузите VRM-файлы — они появятся здесь и будут доступны каждому персонажу.
-                  </Notice>
+                  <Notice>{t("settings.vrm.empty")}</Notice>
                 )}
               </Card>
             </div>
@@ -3093,10 +3327,10 @@ export default function Settings() {
           {section === "backgrounds" && (
             <div className="settings-stack">
               <Card
-                title="Библиотека фонов"
+                title={t("settings.backgrounds.title")}
                 action={
                   <Button onClick={() => backgroundFileInputRef.current?.click()}>
-                    Загрузить…
+                    {t("common.upload")}
                   </Button>
                 }
               >
@@ -3126,10 +3360,14 @@ export default function Settings() {
                               className="settings-media-image"
                             />
                           ) : (
-                            <div className="settings-media-placeholder">Загрузка…</div>
+                            <div className="settings-media-placeholder">
+                              {t("common.loading")}
+                            </div>
                           )}
                           {usage > 0 && (
-                            <span className="settings-media-badge">{usage} перс.</span>
+                            <span className="settings-media-badge">
+                              {t("common.usage", { count: usage })}
+                            </span>
                           )}
                         </div>
                         <div className="settings-media-footer">
@@ -3152,20 +3390,20 @@ export default function Settings() {
                                   variant="secondary"
                                   onClick={() => void commitBackgroundRename(item.id)}
                                 >
-                                  Ок
+                                  {t("common.ok")}
                                 </Button>
                                 <Button
                                   variant="ghost"
                                   onClick={() => setRenamingBackground(null)}
                                 >
-                                  Отмена
+                                  {t("common.cancel")}
                                 </Button>
                               </div>
                             </>
                           ) : (
                             <>
                               <div className="settings-media-name" title={item.name}>
-                                {item.name || "Без имени"}
+                                {item.name || t("common.unnamed")}
                               </div>
                               <div className="settings-mini-actions">
                                 <Button
@@ -3175,13 +3413,13 @@ export default function Settings() {
                                     setBackgroundRenameDraft(item.name);
                                   }}
                                 >
-                                  Имя
+                                  {t("common.name")}
                                 </Button>
                                 <Button
                                   variant="danger"
                                   onClick={() => void removeBackground(item)}
                                 >
-                                  Удалить
+                                  {t("common.delete")}
                                 </Button>
                               </div>
                             </>
@@ -3192,9 +3430,7 @@ export default function Settings() {
                   })}
                 </div>
                 {backgrounds.length === 0 && (
-                  <Notice>
-                    Загрузите изображение — оно появится здесь и будет доступно каждому персонажу.
-                  </Notice>
+                  <Notice>{t("settings.backgrounds.empty")}</Notice>
                 )}
               </Card>
             </div>
@@ -3202,7 +3438,10 @@ export default function Settings() {
 
           {section === "characters" && (
             <div className="settings-stack">
-              <Card title="Персонажи" description="Выберите профиль для редактирования.">
+              <Card
+                title={t("settings.characters.title")}
+                description={t("settings.characters.description")}
+              >
                 <div className="settings-character-strip">
                   {characters.map((character) => (
                     <button
@@ -3247,14 +3486,19 @@ export default function Settings() {
                     <span className="settings-character-avatar">
                       <span className="settings-character-add">+</span>
                     </span>
-                    <span className="settings-character-name">Добавить</span>
+                    <span className="settings-character-name">
+                      {t("common.add")}
+                    </span>
                   </button>
                 </div>
               </Card>
 
               {selected && (
-                <Card title="Основное" description="Имя, аватар и поведение персонажа.">
-                  <FieldLabel>Имя</FieldLabel>
+                <Card
+                  title={t("settings.characters.main.title")}
+                  description={t("settings.characters.main.description")}
+                >
+                  <FieldLabel>{t("settings.characters.name")}</FieldLabel>
                   <input
                     value={selected.name}
                     onChange={(event) => updateCharacter({ name: event.target.value })}
@@ -3263,7 +3507,7 @@ export default function Settings() {
 
                   <div className="settings-divider" />
 
-                  <FieldLabel>Аватарка</FieldLabel>
+                  <FieldLabel>{t("settings.characters.avatar")}</FieldLabel>
                   <div className="settings-avatar-row">
                     <div className="settings-avatar-preview">
                       {selected.avatar ? (
@@ -3281,7 +3525,7 @@ export default function Settings() {
                     </div>
                     <div className="settings-avatar-actions">
                       <Button onClick={() => avatarFileInputRef.current?.click()}>
-                        Загрузить…
+                        {t("common.upload")}
                       </Button>
                       {selected.avatar && (
                         <Button
@@ -3291,7 +3535,7 @@ export default function Settings() {
                             setAvatarError("");
                           }}
                         >
-                          Удалить
+                          {t("common.delete")}
                         </Button>
                       )}
                     </div>
@@ -3308,46 +3552,52 @@ export default function Settings() {
                   <div className="settings-divider" />
 
                   <ToggleRow
-                    label="Реальное время"
-                    description="Добавляет в промпт текущее время и время суток."
+                    label={t("settings.characters.realTime")}
+                    description={t("settings.characters.realTimeDescription")}
                     checked={selected.realTime ?? true}
                     onChange={(value) => updateCharacter({ realTime: value })}
                   />
 
                   <div className="settings-divider" />
 
-                  <div className="settings-subhead">Живая модель</div>
+                  <div className="settings-subhead">
+                    {t("settings.characters.liveModel")}
+                  </div>
                   <ToggleRow
-                    label="Автономная активность в простое"
-                    description="Дыхание, покачивание, случайный взгляд и короткие действия без чата."
+                    label={t("settings.characters.idle")}
+                    description={t("settings.characters.idleDescription")}
                     checked={selected.idleActivity ?? true}
                     onChange={(value) => updateCharacter({ idleActivity: value })}
                   />
                   <div className="settings-field-block">
-                    <FieldLabel>Интенсивность</FieldLabel>
+                    <FieldLabel>{t("settings.characters.intensity")}</FieldLabel>
                     <Segmented
                       values={["low", "medium", "high"] as IdleIntensity[]}
                       value={selected.idleIntensity ?? "medium"}
                       onChange={(next) => updateCharacter({ idleIntensity: next })}
-                      labels={{ low: "Тихо", medium: "Средне", high: "Активно" }}
+                      labels={{
+                        low: t("settings.characters.intensity.low"),
+                        medium: t("settings.characters.intensity.medium"),
+                        high: t("settings.characters.intensity.high"),
+                      }}
                     />
                   </div>
                   <div className="settings-toggle-list">
                     <ToggleRow
-                      label="Танцевать под музыку"
-                      description="Использует системный звук macOS или ручной режим музыки из раздела «Общее»."
+                      label={t("settings.characters.music")}
+                      description={t("settings.characters.musicDescription")}
                       checked={selected.musicReactivity ?? true}
                       onChange={(value) => updateCharacter({ musicReactivity: value })}
                     />
                     <ToggleRow
-                      label="Реагировать на курсор и клики"
-                      description="Взгляд при наведении и короткая реакция при клике по модели."
+                      label={t("settings.characters.interaction")}
+                      description={t("settings.characters.interactionDescription")}
                       checked={selected.interactionResponses ?? true}
                       onChange={(value) => updateCharacter({ interactionResponses: value })}
                     />
                     <ToggleRow
-                      label="Проактивные сообщения"
-                      description="Персонаж может сам написать в чат после паузы."
+                      label={t("settings.characters.proactive")}
+                      description={t("settings.characters.proactiveDescription")}
                       checked={selected.proactive ?? true}
                       onChange={(value) => {
                         updateCharacter({ proactive: value });
@@ -3358,54 +3608,58 @@ export default function Settings() {
 
                   <div className="settings-divider" />
 
-                  <FieldLabel>Системный промпт</FieldLabel>
+                  <FieldLabel>{t("settings.characters.systemPrompt")}</FieldLabel>
                   <textarea
                     value={selected.systemPrompt ?? DEFAULT_SYSTEM_PROMPT}
                     onChange={(event) =>
                       updateCharacter({ systemPrompt: event.target.value })
                     }
                     rows={6}
-                    placeholder="Общие правила речи персонажа..."
+                    placeholder={t("settings.characters.systemPromptPlaceholder")}
                     className="settings-textarea"
                   />
                   <PromptTokenCount value={selected.systemPrompt ?? DEFAULT_SYSTEM_PROMPT} />
                   <Helper className="mt-1">
-                    Только живой диалог: без описаний действий, narration и AI-канцелярита.
+                    {t("settings.characters.systemPromptHelper")}
                   </Helper>
 
                   <div className="settings-field-block">
-                    <FieldLabel>Описание персонажа</FieldLabel>
+                    <FieldLabel>{t("settings.characters.descriptionLabel")}</FieldLabel>
                     <textarea
                       value={selected.prompt}
                       onChange={(event) => updateCharacter({ prompt: event.target.value })}
                       rows={5}
-                      placeholder="Кто этот персонаж и какой у него характер..."
+                      placeholder={t("settings.characters.descriptionPlaceholder")}
                       className="settings-textarea"
                     />
                     <PromptTokenCount value={selected.prompt} />
                   </div>
 
                   <div className="settings-field-block">
-                    <FieldLabel>Примеры сообщений</FieldLabel>
+                    <FieldLabel>{t("settings.characters.examples")}</FieldLabel>
                     <textarea
                       value={selected.examples ?? ""}
                       onChange={(event) => updateCharacter({ examples: event.target.value })}
                       rows={5}
-                      placeholder={`Пользователь: привет\n${selected.name}: Что у нас на сегодня?`}
+                      placeholder={t("settings.characters.examplesPlaceholder", {
+                        name: selected.name,
+                      })}
                       className="settings-textarea"
                     />
                     <PromptTokenCount value={selected.examples ?? ""} />
                     <Helper className="mt-1">
-                      По одной реплике на строку: «Пользователь: ...» или «Имя персонажа: ...».
-                      Пустое поле — примеры не используются.
+                      {t("settings.characters.examplesHelper")}
                     </Helper>
                   </div>
                 </Card>
               )}
 
               {selected && (
-                <Card title="Внешний вид" description="Модели и фоны этого персонажа.">
-                  <FieldLabel>VRM модели</FieldLabel>
+                <Card
+                  title={t("settings.characters.appearance.title")}
+                  description={t("settings.characters.appearance.description")}
+                >
+                  <FieldLabel>{t("settings.characters.models")}</FieldLabel>
                   <div className="settings-field-stack">
                     <button
                       type="button"
@@ -3414,9 +3668,9 @@ export default function Settings() {
                         selected.modelId === DEFAULT_MODEL_ID ? " is-selected" : ""
                       }`}
                     >
-                      <span>Базовая модель</span>
+                      <span>{t("settings.vrm.builtin")}</span>
                       {selected.modelId === DEFAULT_MODEL_ID && (
-                        <StatusChip tone="success">Активная</StatusChip>
+                        <StatusChip tone="success">{t("common.active")}</StatusChip>
                       )}
                     </button>
 
@@ -3424,7 +3678,7 @@ export default function Settings() {
                       <div className="settings-select-row" key={fileName}>
                         <Switch
                           checked
-                          label={`Открепить ${fileName}`}
+                          label={t("settings.characters.detachModel", { name: fileName })}
                           onChange={() => toggleCharacterModel(fileName)}
                           small
                         />
@@ -3442,21 +3696,21 @@ export default function Settings() {
                           {fileName.replace(/\.vrm$/i, "")}
                         </span>
                         {selected.modelId === fileName ? (
-                          <StatusChip tone="success">Активная</StatusChip>
+                          <StatusChip tone="success">{t("common.active")}</StatusChip>
                         ) : (
                           <Button
                             variant="ghost"
                             className="settings-mini"
                             onClick={() => updateCharacter({ modelId: fileName })}
                           >
-                            Выбрать
+                            {t("settings.characters.chooseModel")}
                           </Button>
                         )}
                       </div>
                     ))}
 
                     {selectedModelIds.length === 0 && (
-                      <Helper>Нет закреплённых моделей — используется базовая.</Helper>
+                      <Helper>{t("settings.characters.noModels")}</Helper>
                     )}
 
                     <select
@@ -3466,7 +3720,7 @@ export default function Settings() {
                       }}
                       className="settings-select"
                     >
-                      <option value="">Прикрепить модель…</option>
+                      <option value="">{t("settings.characters.attachModel")}</option>
                       {customModels
                         .filter((name) => !selectedModelIds.includes(name))
                         .map((name) => (
@@ -3479,7 +3733,7 @@ export default function Settings() {
 
                   <div className="settings-divider" />
 
-                  <FieldLabel>Фоны</FieldLabel>
+                  <FieldLabel>{t("settings.characters.backgrounds")}</FieldLabel>
                   <div className="settings-background-grid">
                     <div
                       className={`settings-background-tile${
@@ -3492,10 +3746,12 @@ export default function Settings() {
                         type="button"
                         onClick={() => activateCharacterBackground(DEFAULT_BACKGROUND_ID)}
                         className="settings-background-button"
-                        title="Стандартный серый"
+                        title={t("settings.characters.defaultBgTitle")}
                       >
                         <span className="settings-background-image is-default" />
-                        <span className="settings-background-label">Серый</span>
+                        <span className="settings-background-label">
+                          {t("settings.characters.grey")}
+                        </span>
                         {characterBackgroundState.activeId === DEFAULT_BACKGROUND_ID && (
                           <span className="settings-background-check" aria-hidden="true" />
                         )}
@@ -3529,7 +3785,7 @@ export default function Settings() {
                               )}
                             </span>
                             <span className="settings-background-label">
-                              {item.name || "Фон"}
+                              {item.name || t("settings.characters.backgroundFallback")}
                             </span>
                             {active && (
                               <span className="settings-background-check" aria-hidden="true" />
@@ -3537,8 +3793,10 @@ export default function Settings() {
                           </button>
                           <button
                             type="button"
-                            aria-label={`Открепить фон ${item.name || item.id}`}
-                            title="Открепить фон"
+                            aria-label={t("settings.characters.detachBgAria", {
+                              name: item.name || item.id,
+                            })}
+                            title={t("settings.characters.detachBgTitle")}
                             onClick={() => toggleCharacterBackground(item.id)}
                             className="settings-background-detach"
                           >
@@ -3550,7 +3808,7 @@ export default function Settings() {
 
                     {attachedBackgrounds.length === 0 && (
                       <Helper className="col-span-3">
-                        Нет закреплённых фонов — используется стандартный.
+                        {t("settings.characters.noBackgrounds")}
                       </Helper>
                     )}
                   </div>
@@ -3562,14 +3820,14 @@ export default function Settings() {
                     }}
                     className="settings-select mt-2"
                   >
-                    <option value="">Прикрепить фон…</option>
+                    <option value="">{t("settings.characters.attachBg")}</option>
                     {backgrounds
                       .filter(
                         (item) => !characterBackgroundState.attachedIds.includes(item.id),
                       )
                       .map((item) => (
                         <option key={item.id} value={item.id}>
-                          {item.name || "Без имени"}
+                          {item.name || t("common.unnamed")}
                         </option>
                       ))}
                   </select>
@@ -3586,8 +3844,8 @@ export default function Settings() {
                       aria-hidden="true"
                     />
                     {settings.activeCharacterId === selected.id
-                      ? "Активный персонаж"
-                      : "Не активен"}
+                      ? t("settings.characters.activeCharacter")
+                      : t("settings.characters.inactive")}
                   </span>
                   <div className="settings-actions">
                     <Button
@@ -3603,18 +3861,18 @@ export default function Settings() {
                       }}
                     >
                       {settings.activeCharacterId === selected.id
-                        ? "Активный"
-                        : "Сделать активным"}
+                        ? t("common.active")
+                        : t("settings.characters.makeActive")}
                     </Button>
                     <Button variant="ghost" onClick={() => void clearSelectedChat()}>
-                      Очистить чат
+                      {t("settings.characters.clearChat")}
                     </Button>
                     <Button
                       variant="danger"
                       disabled={characters.length <= 1}
                       onClick={deleteCharacter}
                     >
-                      Удалить
+                      {t("common.delete")}
                     </Button>
                   </div>
                 </div>
@@ -3626,40 +3884,45 @@ export default function Settings() {
 
           {section === "persona" && (
             <div className="settings-stack">
-              <Card title="Профиль пользователя" description="Подстановка в промпты персонажей.">
-                <FieldLabel>Имя</FieldLabel>
+              <Card
+                title={t("settings.persona.title")}
+                description={t("settings.persona.description")}
+              >
+                <FieldLabel>{t("settings.persona.name")}</FieldLabel>
                 <input
                   value={settings.persona?.name ?? ""}
                   onChange={(event) => void updatePersona({ name: event.target.value })}
-                  placeholder="User"
+                  placeholder={t("settings.persona.namePlaceholder")}
                   className="settings-input"
                 />
                 <Helper className="mt-1">
-                  Подставляется вместо тега <code className="settings-code">{'{{user}}'}</code> в
-                  промптах. Если имя пустое, используется{" "}
+                  {t("settings.persona.nameHelperPrefix")}{" "}
+                  <code className="settings-code">{'{{user}}'}</code>{" "}
+                  {t("settings.persona.nameHelperMiddle")}{" "}
                   <code className="settings-code">User</code>.
                 </Helper>
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Описание</FieldLabel>
+                <FieldLabel>{t("settings.persona.descriptionLabel")}</FieldLabel>
                 <textarea
                   value={settings.persona?.description ?? ""}
                   onChange={(event) =>
                     void updatePersona({ description: event.target.value })
                   }
                   rows={8}
-                  placeholder="Например: любит кофе, работает дизайнером, не любит громкие компании"
+                  placeholder={t("settings.persona.descriptionPlaceholder")}
                   className="settings-textarea"
                 />
                 <PromptTokenCount value={settings.persona?.description ?? ""} />
                 <Helper className="mt-1">
-                  Эта информация добавляется в системное сообщение всем персонажам и
-                  участникам беседы.
+                  {t("settings.persona.descriptionHelper")}
                 </Helper>
 
                 <div className="settings-highlight">
-                  <div className="settings-subhead">Пример подстановки</div>
+                  <div className="settings-subhead">
+                    {t("settings.persona.preview")}
+                  </div>
                   <p className="settings-highlight-text">
                     <code className="settings-code">{'You are a good friend of {{user}}'}</code>
                     <span className="settings-arrow" aria-hidden="true">→</span>
@@ -3672,25 +3935,28 @@ export default function Settings() {
 
           {section === "group" && (
             <div className="settings-stack">
-              <Card title="Правила беседы" description="Общие настройки диалога двух персонажей.">
-                <FieldLabel>Правила беседы</FieldLabel>
+              <Card
+                title={t("settings.group.title")}
+                description={t("settings.group.description")}
+              >
+                <FieldLabel>{t("settings.group.rules")}</FieldLabel>
                 <textarea
                   value={settings.group.rules}
                   onChange={(event) => void updateGroup({ rules: event.target.value })}
                   rows={4}
-                  placeholder="Например: говорите коротко, не отвечайте за пользователя, используйте имена друг друга"
+                  placeholder={t("settings.group.rulesPlaceholder")}
                   className="settings-textarea"
                 />
                 <PromptTokenCount value={settings.group.rules} />
-                <Helper className="mt-1">Добавляется в общий промпт обоих персонажей.</Helper>
+                <Helper className="mt-1">{t("settings.group.rulesHelper")}</Helper>
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Длина ответов</FieldLabel>
+                <FieldLabel>{t("settings.group.length")}</FieldLabel>
                 <Segmented
                   values={GROUP_LENGTHS}
                   value={settings.group.responseLength}
-                  labels={GROUP_LENGTH_LABELS}
+                  labels={groupLengthLabels}
                   onChange={(responseLength) => void updateGroup({ responseLength })}
                 />
 
@@ -3698,14 +3964,14 @@ export default function Settings() {
 
                 <div className="settings-toggle-list">
                   <ToggleRow
-                    label="Реакции в беседе"
-                    description="Разрешить персонажам отправлять эмоции через reaction-теги"
+                    label={t("settings.group.reactions")}
+                    description={t("settings.group.reactionsDescription")}
                     checked={settings.group.reactions}
                     onChange={(value) => void updateGroup({ reactions: value })}
                   />
                   <ToggleRow
-                    label="Примеры сообщений в беседе"
-                    description="Использовать примеры обоих персонажей перед историей беседы"
+                    label={t("settings.group.examples")}
+                    description={t("settings.group.examplesDescription")}
                     checked={settings.group.useExamples}
                     onChange={(value) => void updateGroup({ useExamples: value })}
                   />
@@ -3715,7 +3981,9 @@ export default function Settings() {
 
                 <div className="settings-number-grid">
                   <label className="block">
-                    <span className="settings-label">Глубина истории</span>
+                    <span className="settings-label">
+                      {t("settings.group.historyDepth")}
+                    </span>
                     <input
                       type="number"
                       min={4}
@@ -3730,7 +3998,9 @@ export default function Settings() {
                     />
                   </label>
                   <label className="block">
-                    <span className="settings-label">Порог резюмирования</span>
+                    <span className="settings-label">
+                      {t("settings.group.summaryThreshold")}
+                    </span>
                     <input
                       type="number"
                       min={25}
@@ -3747,7 +4017,10 @@ export default function Settings() {
                 </div>
               </Card>
 
-              <Card title="История бесед" description="Сохранённые диалоги между персонажами.">
+              <Card
+                title={t("settings.group.historyTitle")}
+                description={t("settings.group.historyDescription")}
+              >
                 {groupChats.length ? (
                   <div className="settings-history-list">
                     {groupChats.map((item) => {
@@ -3755,10 +4028,10 @@ export default function Settings() {
                       const names = ids.map(
                         (id) =>
                           characters.find((character) => character.id === id)?.name ??
-                          "Удалённый персонаж",
+                          t("settings.group.deletedCharacter"),
                       );
                       const date = item.lastAt
-                        ? new Date(item.lastAt).toLocaleString("ru-RU", {
+                        ? new Date(item.lastAt).toLocaleString(locale, {
                             day: "2-digit",
                             month: "2-digit",
                             year: "2-digit",
@@ -3771,7 +4044,10 @@ export default function Settings() {
                           <div className="min-w-0">
                             <p className="settings-history-name">{names.join(" + ")}</p>
                             <p className="settings-history-meta">
-                              {item.messageCount} сообщ. · {date}
+                              {t("settings.group.messageCount", {
+                                count: item.messageCount,
+                              })}{" "}
+                              · {date}
                             </p>
                           </div>
                           <Button
@@ -3779,14 +4055,14 @@ export default function Settings() {
                             className="settings-mini"
                             onClick={() => void deleteGroupChat(item.key)}
                           >
-                            Удалить
+                            {t("common.delete")}
                           </Button>
                         </div>
                       );
                     })}
                   </div>
                 ) : (
-                  <Helper>Сохранённых бесед пока нет.</Helper>
+                  <Helper>{t("settings.group.empty")}</Helper>
                 )}
                 {groupNotice && <Notice>{groupNotice}</Notice>}
               </Card>
@@ -3795,31 +4071,40 @@ export default function Settings() {
 
           {section === "speech" && (
             <div className="settings-stack">
-              <Card title="Микрофон" description="Основные параметры распознавания речи.">
+              <Card
+                title={t("settings.speech.mic.title")}
+                description={t("settings.speech.mic.description")}
+              >
                 <ToggleRow
-                  label="Микрофон"
-                  description="Разрешить кнопку микрофона в главном окне"
+                  label={t("settings.speech.mic.label")}
+                  description={t("settings.speech.mic.labelDescription")}
                   checked={settings.speech.enabled}
                   onChange={(value) => void updateSpeech({ enabled: value })}
                 />
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Движок</FieldLabel>
+                <FieldLabel>{t("settings.speech.engine")}</FieldLabel>
                 <Segmented
                   values={SPEECH_ENGINES.map((item) => item.value)}
                   value={settings.speech.engine}
+                  labels={Object.fromEntries(
+                    SPEECH_ENGINES.map((item) => [
+                      item.value,
+                      item.labelKey ? t(item.labelKey) : (item.label ?? item.value),
+                    ]),
+                  )}
                   onChange={(value) => void selectEngine(value)}
                 />
                 <Helper className="mt-2">
                   {localEngine
-                    ? "Распознавание выполняется локально через встроенный CrispASR."
-                    : "Web Speech может использовать сервисы Apple и требует доступ к сети."}
+                    ? t("settings.speech.engineHelperLocal")
+                    : t("settings.speech.engineHelperWeb")}
                 </Helper>
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Язык распознавания</FieldLabel>
+                <FieldLabel>{t("settings.speech.language")}</FieldLabel>
                 <select
                   value={settings.speech.language}
                   onChange={(event) => void updateSpeech({ language: event.target.value })}
@@ -3833,8 +4118,7 @@ export default function Settings() {
                 </select>
                 {localEngine && (
                   <Helper tone="warning" className="mt-2">
-                    Parakeet-redux не поддерживает русский и японский. Для этих языков остаётся
-                    Web Speech.
+                    {t("settings.speech.parakeetNote")}
                   </Helper>
                 )}
 
@@ -3842,26 +4126,26 @@ export default function Settings() {
 
                 <div className="settings-toggle-list">
                   <ToggleRow
-                    label="Непрерывное распознавание"
-                    description="Не останавливаться после первой фразы"
+                    label={t("settings.speech.continuous")}
+                    description={t("settings.speech.continuousDescription")}
                     checked={settings.speech.continuous}
                     onChange={(value) => void updateSpeech({ continuous: value })}
                   />
                   <ToggleRow
-                    label="Отправлять сразу"
-                    description="Включено — текст уходит в чат; выключено — попадает в поле ввода"
+                    label={t("settings.speech.autoSend")}
+                    description={t("settings.speech.autoSendDescription")}
                     checked={settings.speech.autoSend}
                     onChange={(value) => void updateSpeech({ autoSend: value })}
                   />
                   <ToggleRow
-                    label="Автоповтор"
-                    description="Повторять распознавание после паузы или ошибки"
+                    label={t("settings.speech.autoRepeat")}
+                    description={t("settings.speech.autoRepeatDescription")}
                     checked={settings.speech.autoRestart}
                     onChange={(value) => void updateSpeech({ autoRestart: value })}
                   />
                   <ToggleRow
-                    label="Статус на модели"
-                    description="Показывать состояние микрофона в области персонажа"
+                    label={t("settings.speech.showStatus")}
+                    description={t("settings.speech.showStatusDescription")}
                     checked={settings.speech.showStatus}
                     onChange={(value) => void updateSpeech({ showStatus: value })}
                   />
@@ -3870,10 +4154,12 @@ export default function Settings() {
 
               {localEngine && (
                 <Card
-                  title="Локальная модель"
-                  description={`Версия раннера: ${speechRuntime?.version ?? "—"}`}
+                  title={t("settings.speech.local.title")}
+                  description={t("settings.speech.local.runnerVersion", {
+                    version: speechRuntime?.version ?? "—",
+                  })}
                 >
-                  <FieldLabel>Квантование</FieldLabel>
+                  <FieldLabel>{t("settings.speech.local.quant")}</FieldLabel>
                   <div className="settings-segmented is-wrap">
                     {SPEECH_QUANTS.map((item) => (
                       <button
@@ -3885,16 +4171,21 @@ export default function Settings() {
                           settings.speech.localQuant === item.value ? " is-active" : ""
                         }`}
                       >
-                        {item.label} · {item.size}
+                        {item.label} · {t(item.sizeKey)}
                       </button>
                     ))}
                   </div>
                   <Helper className="mt-2">
                     {speechModel?.exists
                       ? speechModel.valid
-                        ? `Файл найден: ${speechModel.fileName}`
-                        : `Размер файла не совпадает: ${speechModel.size} / ${speechModel.expectedSize}`
-                      : "Модель ещё не скачана"}
+                        ? t("settings.speech.local.fileFound", {
+                            name: speechModel.fileName,
+                          })
+                        : t("settings.speech.local.sizeMismatch", {
+                            actual: speechModel.size,
+                            expected: speechModel.expectedSize,
+                          })
+                      : t("settings.speech.local.notDownloaded")}
                   </Helper>
                   {speechDownload && !speechDownload.done && (
                     <div className="mt-3">
@@ -3907,7 +4198,8 @@ export default function Settings() {
                       <Helper className="mt-1">
                         {speechDownload.percent}% ·{" "}
                         {Math.round(speechDownload.loaded / 1024 / 1024)} /{" "}
-                        {Math.round(speechDownload.total / 1024 / 1024)} МБ
+                        {Math.round(speechDownload.total / 1024 / 1024)}{" "}
+                        {t("common.mb")}
                       </Helper>
                     </div>
                   )}
@@ -3917,16 +4209,16 @@ export default function Settings() {
                       disabled={!!speechDownload && !speechDownload.done}
                       onClick={() => void downloadModel()}
                     >
-                      Скачать модель
+                      {t("settings.speech.local.download")}
                     </Button>
                     {speechDownload && !speechDownload.done && (
                       <Button variant="ghost" onClick={() => void cancelSpeechDownload()}>
-                        Отменить
+                        {t("common.cancel")}
                       </Button>
                     )}
                     {speechModel?.exists && (
                       <Button variant="danger" onClick={() => void removeModel()}>
-                        Удалить
+                        {t("common.delete")}
                       </Button>
                     )}
                   </div>
@@ -3934,10 +4226,13 @@ export default function Settings() {
               )}
 
               {localEngine && (
-                <Card title="Локальный STT-сервер" description="Управление локальным сервером.">
+                <Card
+                  title={t("settings.speech.stt.title")}
+                  description={t("settings.speech.stt.description")}
+                >
                   <div className="settings-card-inline-head">
                     <Helper>
-                      {sttState.message || "Сервер запускается при первом нажатии микрофона."}
+                      {sttState.message || t("settings.speech.stt.startingHint")}
                     </Helper>
                     <StatusChip
                       tone={
@@ -3952,7 +4247,7 @@ export default function Settings() {
                     </StatusChip>
                   </div>
                   <label className="settings-inline-field">
-                    <span className="settings-label">Порт</span>
+                    <span className="settings-label">{t("settings.speech.stt.port")}</span>
                     <input
                       type="number"
                       min={1024}
@@ -3961,7 +4256,7 @@ export default function Settings() {
                       onChange={(event) => {
                         const port = clamp(Number(event.target.value) || 8082, 1024, 65535);
                         if (port === settings.port || port === settings.tts.port) {
-                          setSpeechNotice("Порт STT должен отличаться от портов LLM и TTS.");
+                          setSpeechNotice(t("settings.speech.stt.portConflict"));
                           return;
                         }
                         void updateSpeech({ sttPort: port });
@@ -3971,19 +4266,20 @@ export default function Settings() {
                   </label>
                   <div className="settings-actions mt-3">
                     <Button variant="primary" disabled={sttBusy} onClick={() => void startStt()}>
-                      Запустить
+                      {t("common.start")}
                     </Button>
                     <Button disabled={sttBusy} onClick={() => void stopStt()}>
-                      Остановить
+                      {t("common.stop")}
                     </Button>
                   </div>
                 </Card>
               )}
 
-              <Card title="Проверка микрофона" description="Тест не отправляет текст в чат.">
-                <Helper>
-                  Распознанный текст появится здесь и не будет отправлен в чат.
-                </Helper>
+              <Card
+                title={t("settings.speech.test.title")}
+                description={t("settings.speech.test.description")}
+              >
+                <Helper>{t("settings.speech.test.hint")}</Helper>
                 <div className="settings-actions mt-3">
                   <Button
                     variant="primary"
@@ -3991,7 +4287,9 @@ export default function Settings() {
                       speechTestState === "listening" ? stopSpeechTest : () => void startSpeechTest()
                     }
                   >
-                    {speechTestState === "listening" ? "Остановить" : "Проверить"}
+                    {speechTestState === "listening"
+                      ? t("common.stop")
+                      : t("common.check")}
                   </Button>
                   {speechTestText && (
                     <Button
@@ -4001,7 +4299,7 @@ export default function Settings() {
                         setSpeechTestText("");
                       }}
                     >
-                      Очистить
+                      {t("common.clear")}
                     </Button>
                   )}
                 </div>
@@ -4013,11 +4311,7 @@ export default function Settings() {
 
               {speechNotice && <Notice>{speechNotice}</Notice>}
               {!localEngine && (
-                <Helper>
-                  Web Speech через WebView macOS может использовать сервисы Apple. Если доступа
-                  нет, проверьте Системные настройки → Конфиденциальность и безопасность →
-                  Микрофон и Распознавание речи.
-                </Helper>
+                <Helper>{t("settings.speech.webSpeechNote")}</Helper>
               )}
             </div>
           )}
@@ -4025,19 +4319,19 @@ export default function Settings() {
           {section === "tts" && (
             <div className="settings-stack">
               <Card
-                title="Озвучка ответов"
-                description="Локальный TTS на отдельном llama-server; модели выбираются ниже."
+                title={t("settings.tts.enabled.title")}
+                description={t("settings.tts.enabled.description")}
               >
                 <ToggleRow
-                  label="Озвучка ответов"
-                  description="Озвучивать ответы персонажа после локальной модели"
+                  label={t("settings.tts.enabled.label")}
+                  description={t("settings.tts.enabled.labelDescription")}
                   checked={settings.tts.enabled}
                   onChange={(value) => void updateTts({ enabled: value })}
                 />
 
                 <div className="settings-divider" />
 
-                <FieldLabel>Режим</FieldLabel>
+                <FieldLabel>{t("settings.tts.mode")}</FieldLabel>
                 <div className="settings-segmented" role="group">
                   {TTS_SPEAK_MODES.map((item) => (
                     <button
@@ -4049,19 +4343,16 @@ export default function Settings() {
                         settings.tts.speakMode === item.value ? " is-active" : ""
                       }`}
                     >
-                      {item.label}
+                      {t(item.labelKey)}
                     </button>
                   ))}
                 </div>
-                <Helper className="mt-2">
-                  Авто — говорить предложения по мере получения ответа. Вручную — только через
-                  проверку голоса ниже.
-                </Helper>
+                <Helper className="mt-2">{t("settings.tts.mode.helper")}</Helper>
 
                 <div className="settings-divider" />
 
                 <label className="settings-inline-field">
-                  <span className="settings-label">Громкость</span>
+                  <span className="settings-label">{t("settings.tts.volume")}</span>
                   <input
                     type="range"
                     min={0}
@@ -4077,9 +4368,9 @@ export default function Settings() {
               </Card>
 
               <Card
-                title="Модель"
+                title={t("settings.tts.model.title")}
                 className="is-model-select"
-                description="Файлы скачиваются с Hugging Face. Размер указан вместе с mmproj."
+                description={t("settings.tts.model.description")}
               >
                 {(() => {
                   const selected = ttsModelOption(settings.tts.modelId);
@@ -4097,9 +4388,13 @@ export default function Settings() {
                         onSelect={(id) => void selectTtsModel(id)}
                       />
                       <Helper className="mt-2">
-                        {selected.hint} · {Math.round((info?.expectedSize ?? 0) / 1024 / 1024)} МБ
+                        {t(selected.hintKey)} ·{" "}
+                        {Math.round((info?.expectedSize ?? 0) / 1024 / 1024)}{" "}
+                        {t("common.mb")}
                         {info?.size && !installed
-                          ? ` · файлы повреждены (${Math.round(info.size / 1024 / 1024)} МБ)`
+                          ? ` · ${t("settings.tts.model.damaged", {
+                              size: `${Math.round(info.size / 1024 / 1024)} ${t("common.mb")}`,
+                            })}`
                           : ""}
                       </Helper>
                       {downloading && (
@@ -4113,7 +4408,8 @@ export default function Settings() {
                           <Helper className="mt-1">
                             {ttsDownload.file}: {ttsDownload.percent}% ·{" "}
                             {Math.round(ttsDownload.loaded / 1024 / 1024)} /{" "}
-                            {Math.round(ttsDownload.total / 1024 / 1024)} МБ
+                            {Math.round(ttsDownload.total / 1024 / 1024)}{" "}
+                            {t("common.mb")}
                           </Helper>
                         </div>
                       )}
@@ -4124,7 +4420,7 @@ export default function Settings() {
                             disabled={busy}
                             onClick={() => void downloadTts(selected.id)}
                           >
-                            Скачать
+                            {t("common.download")}
                           </Button>
                         )}
                         {installed && (
@@ -4133,12 +4429,12 @@ export default function Settings() {
                             disabled={busy}
                             onClick={() => void removeTts(selected.id)}
                           >
-                            Удалить
+                            {t("common.delete")}
                           </Button>
                         )}
                         {downloading && (
                           <Button variant="ghost" onClick={() => void cancelTtsDownload()}>
-                            Отменить
+                            {t("common.cancel")}
                           </Button>
                         )}
                       </div>
@@ -4148,13 +4444,13 @@ export default function Settings() {
               </Card>
 
               <Card
-                title="Сервер для озвучки"
-                description="Отдельный llama-server для TTS, не зависит от раннера LLM."
+                title={t("settings.tts.server.title")}
+                description={t("settings.tts.server.description")}
               >
                 <Helper>
                   {ttsRunner?.exists
                     ? `${ttsRunner.message}${ttsRunner.version ? ` · ${ttsRunner.version}` : ""}`
-                    : "Скачайте совместимый раннер (llama.cpp b12774) или выберите свой."}
+                    : t("settings.tts.server.missing")}
                 </Helper>
                 {settings.tts.runnerPath && (
                   <div className="settings-highlight mt-3">{settings.tts.runnerPath}</div>
@@ -4178,9 +4474,11 @@ export default function Settings() {
                     disabled={!!ttsDownload && !ttsDownload.done}
                     onClick={() => void installTtsRunner()}
                   >
-                    Скачать раннер
+                    {t("settings.tts.server.download")}
                   </Button>
-                  <Button onClick={() => void selectTtsRunner()}>Выбрать…</Button>
+                  <Button onClick={() => void selectTtsRunner()}>
+                    {t("common.choose")}
+                  </Button>
                   {settings.tts.runnerPath && (
                     <Button
                       variant="ghost"
@@ -4189,30 +4487,28 @@ export default function Settings() {
                         void refreshTtsState();
                       }}
                     >
-                      По умолчанию
+                      {t("settings.tts.server.reset")}
                     </Button>
                   )}
                   {ttsRunner?.exists && (
                     <Button variant="danger" onClick={() => void removeTtsRunner()}>
-                      Удалить
+                      {t("common.delete")}
                     </Button>
                   )}
                   {ttsDownload && !ttsDownload.done && ttsDownload.modelId === "runner" && (
                     <Button variant="ghost" onClick={() => void cancelTtsDownload()}>
-                      Отменить
+                      {t("common.cancel")}
                     </Button>
                   )}
                 </div>
                 {ttsRunner?.exists && !ttsRunner.supported && (
-                  <Notice>
-                    Выбранный раннер старше сборки b12774 и может не загрузить TTS-модели.
-                  </Notice>
+                  <Notice>{t("settings.tts.server.old")}</Notice>
                 )}
               </Card>
 
               <Card
-                title="Параметры выбранной модели"
-                description="Доступность опций зависит от выбранной модели."
+                title={t("settings.tts.params.title")}
+                description={t("settings.tts.params.description")}
               >
                 <div className="settings-stack">
                   {(() => {
@@ -4237,7 +4533,7 @@ export default function Settings() {
                     return (
                       <>
                         <TtsOptionBlock
-                          title="Язык"
+                          title={t("settings.tts.language")}
                           badge={ttsOptionBadge({ supported: supportsLanguage, installed })}
                         >
                           {supportsLanguage ? (
@@ -4256,21 +4552,24 @@ export default function Settings() {
                               </select>
                               {!installed && (
                                 <Helper tone="warning" className="mt-1">
-                                  Скачайте модель, чтобы выбрать язык.
+                                  {t("settings.tts.language.downloadFirst")}
                                 </Helper>
                               )}
                             </>
                           ) : (
-                            <Helper>Модель говорит только по-английски — выбор языка не нужен.</Helper>
+                            <Helper>{t("settings.tts.language.englishOnly")}</Helper>
                           )}
                         </TtsOptionBlock>
 
                         <TtsOptionBlock
-                          title="Голос"
+                          title={t("settings.tts.voice")}
                           badge={ttsOptionBadge({
                             supported: supportsVoice,
                             installed,
-                            note: hasReference && supportsVoice ? "игнорируется при референсе" : undefined,
+                            note:
+                              hasReference && supportsVoice
+                                ? t("settings.tts.voice.ignored")
+                                : undefined,
                           })}
                         >
                           {supportsVoice ? (
@@ -4282,7 +4581,8 @@ export default function Settings() {
                                 className="settings-select"
                               >
                                 <option value="">
-                                  По умолчанию{selected.voice ? ` (${selected.voice})` : ""}
+                                  {t("settings.tts.voice.default")}
+                                  {selected.voice ? ` (${selected.voice})` : ""}
                                 </option>
                                 {allVoiceOptions.map((value) => (
                                   <option key={value} value={value}>
@@ -4292,13 +4592,12 @@ export default function Settings() {
                               </select>
                               {hasReference && (
                                 <Helper tone="warning" className="mt-1">
-                                  При референсе встроенный голос не отправляется: модель копирует
-                                  голос из файла.
+                                  {t("settings.tts.voice.referenceNote")}
                                 </Helper>
                               )}
                               {!hasReference && ttsVoicesLoading && (
                                 <Helper className="mt-1">
-                                  Загружаю список голосов с TTS-сервера…
+                                  {t("settings.tts.voice.loading")}
                                 </Helper>
                               )}
                               {!hasReference &&
@@ -4306,31 +4605,28 @@ export default function Settings() {
                                 ttsVoices.length === 0 &&
                                 selected.dynamicVoices && (
                                   <Helper tone="warning" className="mt-1">
-                                    Сервер не вернул список голосов — доступен голос по умолчанию.
+                                    {t("settings.tts.voice.none")}
                                   </Helper>
                                 )}
                               {!installed && (
                                 <Helper tone="warning" className="mt-1">
-                                  Скачайте модель, чтобы выбрать голос.
+                                  {t("settings.tts.voice.downloadFirst")}
                                 </Helper>
                               )}
                             </>
                           ) : (
-                            <Helper>
-                              У модели нет встроенных голосов: используется референс или голос по
-                              умолчанию.
-                            </Helper>
+                            <Helper>{t("settings.tts.voice.noBuiltIn")}</Helper>
                           )}
                         </TtsOptionBlock>
 
                         <TtsOptionBlock
-                          title="Референс голоса"
+                          title={t("settings.tts.reference")}
                           badge={ttsOptionBadge({ supported: supportsReference, installed })}
                         >
                           <Helper>
                             {supportsReference
-                              ? "Без образца используется голос модели по умолчанию. Возьмите чистый фрагмент 5–10 с: один голос, без музыки, шума и длинных пауз."
-                              : "Модель не поддерживает клонирование: используется встроенный голос."}
+                              ? t("settings.tts.reference.helper")
+                              : t("settings.tts.reference.noClone")}
                           </Helper>
                           <div className="settings-actions mt-3">
                             <Button
@@ -4338,7 +4634,7 @@ export default function Settings() {
                               disabled={!supportsReference || !installed}
                               onClick={() => void selectTtsReference()}
                             >
-                              Выбрать файл…
+                              {t("settings.tts.reference.choose")}
                             </Button>
                             {settings.tts.referencePath && (
                               <Button
@@ -4348,7 +4644,7 @@ export default function Settings() {
                                   void updateTts({ referencePath: "" });
                                 }}
                               >
-                                Очистить
+                                {t("common.clear")}
                               </Button>
                             )}
                           </div>
@@ -4361,28 +4657,23 @@ export default function Settings() {
                         </TtsOptionBlock>
 
                         <TtsOptionBlock
-                          title="Сглаживание пауз"
+                          title={t("settings.tts.pauses")}
                           badge={ttsOptionBadge({ supported: supportsPauses, installed })}
                         >
                           {supportsPauses ? (
                             <>
                               <ToggleRow
-                                label="Сглаживать паузы"
-                                description="Убирать тихий хвост Chatterbox и подтягивать следующий запрос, пока играет текущий ответ"
+                                label={t("settings.tts.pauses.label")}
+                                description={t("settings.tts.pauses.description")}
                                 checked={settings.tts.compactPauses ?? true}
                                 onChange={(value) => void updateTts({ compactPauses: value })}
                               />
                               <Helper className="mt-2">
-                                У Chatterbox Turbo нет серверного параметра пауз: после каждого
-                                фрагмента он добавляет тишину и заново загружает текст. Здесь можно
-                                только сгладить это на стороне приложения.
+                                {t("settings.tts.pauses.helper")}
                               </Helper>
                             </>
                           ) : (
-                            <Helper>
-                              У этой модели нет лишней тишины между фрагментами — настройка не
-                              нужна.
-                            </Helper>
+                            <Helper>{t("settings.tts.pauses.none")}</Helper>
                           )}
                         </TtsOptionBlock>
                       </>
@@ -4391,10 +4682,13 @@ export default function Settings() {
                 </div>
               </Card>
 
-              <Card title="Локальный TTS-сервер" description="Запускается при первой озвучке.">
+              <Card
+                title={t("settings.tts.localServer.title")}
+                description={t("settings.tts.localServer.description")}
+              >
                 <div className="settings-card-inline-head">
                   <Helper>
-                    {ttsState.message || "Сервер запускается автоматически при первом ответе."}
+                    {ttsState.message || t("settings.tts.localServer.hint")}
                   </Helper>
                   <StatusChip
                     tone={
@@ -4409,7 +4703,7 @@ export default function Settings() {
                   </StatusChip>
                 </div>
                 <label className="settings-inline-field">
-                  <span className="settings-label">Порт</span>
+                  <span className="settings-label">{t("settings.tts.port")}</span>
                   <input
                     type="number"
                     min={1024}
@@ -4418,7 +4712,7 @@ export default function Settings() {
                     onChange={(event) => {
                       const port = clamp(Number(event.target.value) || 8083, 1024, 65535);
                       if (port === settings.port || port === settings.speech.sttPort) {
-                        setTtsNotice("Порт TTS должен отличаться от портов LLM и STT.");
+                        setTtsNotice(t("settings.tts.portConflict"));
                         return;
                       }
                       void updateTts({ port });
@@ -4428,15 +4722,18 @@ export default function Settings() {
                 </label>
                 <div className="settings-actions mt-3">
                   <Button variant="primary" disabled={ttsBusy} onClick={() => void startTts()}>
-                    Запустить
+                    {t("common.start")}
                   </Button>
                   <Button disabled={ttsBusy} onClick={() => void stopTts()}>
-                    Остановить
+                    {t("common.stop")}
                   </Button>
                 </div>
               </Card>
 
-              <Card title="Проверка голоса" description="Тест не отправляет текст в чат.">
+              <Card
+                title={t("settings.tts.test.title")}
+                description={t("settings.tts.test.description")}
+              >
                 <input
                   value={ttsTestText}
                   onChange={(event) => setTtsTestText(event.target.value)}
@@ -4448,7 +4745,7 @@ export default function Settings() {
                     variant="primary"
                     onClick={ttsTesting ? stopTtsTest : () => void testTts()}
                   >
-                    {ttsTesting ? "Остановить" : "Проверить"}
+                    {ttsTesting ? t("common.stop") : t("common.check")}
                   </Button>
                 </div>
                 {ttsNotice && <Notice>{ttsNotice}</Notice>}
@@ -4458,20 +4755,17 @@ export default function Settings() {
 
           {section === "credits" && (
             <div className="settings-stack">
-              <Card title="Благодарности" description="Проекты и лицензии.">
+              <Card
+                title={t("settings.credits.title")}
+                description={t("settings.credits.description")}
+              >
                 <div className="settings-credits">
                   <p>Character animation credits to pixiv Inc.&apos;s VRoid Project</p>
                   <p>キャラクターアニメーション: ピクシブ株式会社 VRoidプロジェクト</p>
-                  <p>
-                    Idle: pixiv/ChatVRM (MIT). Дополнительные анимации: tk256ailab/vrm-viewer
-                    (MIT).
-                  </p>
-                  <p>
-                    Локальное распознавание речи: CrispASR (MIT), ggml и Silero — по лицензиям
-                    проекта.
-                  </p>
-                  <p>Модель parakeet-redux-GGUF: cstr, CC BY 4.0.</p>
-                  <p>Локальная озвучка: Chatterbox Turbo GGUF (MIT), ggml-org.</p>
+                  <p>{t("settings.credits.idle")}</p>
+                  <p>{t("settings.credits.speech")}</p>
+                  <p>{t("settings.credits.parakeet")}</p>
+                  <p>{t("settings.credits.tts")}</p>
                 </div>
               </Card>
             </div>
@@ -4486,10 +4780,12 @@ export default function Settings() {
             className="settings-modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Обрезка фона"
+            aria-label={t("settings.crop.backgroundAria")}
           >
             <div className="settings-modal-head">
-              <span className="settings-modal-title">Обрезка фона</span>
+              <span className="settings-modal-title">
+                {t("settings.crop.backgroundTitle")}
+              </span>
               <StatusChip>9:16</StatusChip>
             </div>
             <div
@@ -4534,7 +4830,7 @@ export default function Settings() {
               />
             </div>
             <label className="settings-zoom-row">
-              <span className="settings-label">Масштаб</span>
+              <span className="settings-label">{t("settings.crop.scale")}</span>
               <input
                 type="range"
                 min="1"
@@ -4551,14 +4847,14 @@ export default function Settings() {
             </label>
             <div className="settings-modal-actions">
               <Button variant="ghost" onClick={() => setBackgroundCropSource(null)}>
-                Отмена
+                {t("common.cancel")}
               </Button>
               <Button
                 variant="primary"
                 disabled={!backgroundCropSize}
                 onClick={applyBackgroundCrop}
               >
-                Применить
+                {t("common.apply")}
               </Button>
             </div>
           </div>
@@ -4572,10 +4868,12 @@ export default function Settings() {
             className="settings-modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Обрезка аватарки"
+            aria-label={t("settings.crop.avatarAria")}
           >
             <div className="settings-modal-head">
-              <span className="settings-modal-title">Обрезка аватарки</span>
+              <span className="settings-modal-title">
+                {t("settings.crop.avatarTitle")}
+              </span>
               <StatusChip>9:16</StatusChip>
             </div>
             <div
@@ -4620,7 +4918,7 @@ export default function Settings() {
               />
             </div>
             <label className="settings-zoom-row">
-              <span className="settings-label">Масштаб</span>
+              <span className="settings-label">{t("settings.crop.scale")}</span>
               <input
                 type="range"
                 min="1"
@@ -4644,14 +4942,14 @@ export default function Settings() {
                   setAvatarError("");
                 }}
               >
-                Отмена
+                {t("common.cancel")}
               </Button>
               <Button
                 variant="primary"
                 disabled={!avatarCropSize}
                 onClick={applyAvatarCrop}
               >
-                Применить
+                {t("common.apply")}
               </Button>
             </div>
           </div>

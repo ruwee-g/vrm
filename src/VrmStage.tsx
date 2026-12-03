@@ -56,6 +56,7 @@ import {
   makeHybridBaselineClip,
 } from "./danceClip";
 import { createReactionGestureClips } from "./gestureClips";
+import { useT } from "./uiLanguage";
 
 const REACTION_ANIMATION_URLS = Array.from(
   new Set(
@@ -203,6 +204,7 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
   },
   ref,
 ) {
+  const t = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const loadModelRef = useRef<((id: string) => void) | null>(null);
   const applyViewRef = useRef<((transform: ViewTransform) => void) | null>(null);
@@ -1189,7 +1191,7 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
               <span className="text-[76px] font-semibold leading-none text-neutral-300">
                 {avatarName.slice(0, 1).toUpperCase() || "?"}
               </span>
-              <span className="text-[11px]">Аватарка не загружена</span>
+              <span className="text-[11px]">{t("vrm.avatarMissing")}</span>
             </div>
           )}
         </div>
@@ -1206,7 +1208,7 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
             onClick={onResetView}
             className="absolute bottom-3 right-3 z-20 rounded-full bg-white/25 px-3 py-1.5 text-[11px] text-neutral-700 backdrop-blur-2xl backdrop-saturate-150 transition hover:bg-white/40"
           >
-            Сбросить вид
+            {t("vrm.resetView")}
           </button>
         )}
         {children}

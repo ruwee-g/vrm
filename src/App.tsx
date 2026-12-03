@@ -10,17 +10,25 @@ import {
   type UpdateInfo,
 } from "./updates";
 import {
+  LlmError,
   requestChatReply,
   requestChatSummary,
   requestGroupChatReply,
   requestGroupChatSummary,
 } from "./llm";
-import { LocalMicRecorder, type LocalCaptureStats } from "./localSpeech";
+import {
+  CAPTURE_ERROR_KEYS,
+  LocalMicRecorder,
+  SpeechCaptureError,
+  type LocalCaptureStats,
+} from "./localSpeech";
 import { MusicDetector } from "./audioMusicDetector";
 import { onSystemAudioChunk, startSystemAudio, stopSystemAudio } from "./systemAudio";
 import { applyTheme, isTheme, listenThemeChanges } from "./theme";
 import { sanitizeSpeechText, splitIntoSentences, ttsPlayer } from "./tts";
 import { ttsModelOption, ttsRequestVoice } from "./ttsModels";
+import { useT } from "./uiLanguage";
+import type { TranslationKey } from "./i18n";
 import {
   NAVBAR_BUTTONS,
   isNavbarButtonVisible,
@@ -29,14 +37,13 @@ import {
 } from "./navbarButtons";
 import {
   collectFinalText,
-  describeSpeechError,
+  describeSpeechErrorKey,
   getSpeechRecognitionConstructor,
   type Recognition,
 } from "./speech";
 import {
   REACTIONS,
   REACTION_IDS,
-  REACTION_LABELS,
   parseReaction,
   type ReactionId,
 } from "./reactions";
@@ -119,11 +126,19 @@ const BUTTONS = NAVBAR_BUTTONS.map((button) => ({
   icon: BUTTON_ICONS[button.id],
 }));
 
-const VIEW_MODE_OPTIONS: { id: ViewMode; icon: string; label: string }[] = [
-  { id: "default", icon: "/icons/nav/view-mode-default.svg?v=1", label: "Обычный" },
-  { id: "overlay", icon: "/icons/nav/view-mode-overlay.svg?v=1", label: "Поверх экрана" },
-  { id: "fullscreen", icon: "/icons/nav/view-mode-fullscreen.svg?v=1", label: "Фулскрин" },
+const VIEW_MODE_OPTIONS: { id: ViewMode; icon: string; labelKey: TranslationKey }[] = [
+  { id: "default", icon: "/icons/nav/view-mode-default.svg?v=1", labelKey: "viewMode.default" },
+  { id: "overlay", icon: "/icons/nav/view-mode-overlay.svg?v=1", labelKey: "viewMode.overlay" },
+  { id: "fullscreen", icon: "/icons/nav/view-mode-fullscreen.svg?v=1", labelKey: "viewMode.fullscreen" },
 ];
+
+const reactionKey = (id: (typeof REACTION_IDS)[number]): TranslationKey => `reaction.${id}`;
+
+const LLM_ERROR_KEYS: Record<LlmError["code"], TranslationKey> = {
+  missingConfig: "llmError.missingConfig",
+  cancelled: "llmError.cancelled",
+  emptyResponse: "llmError.emptyResponse",
+};
 
 const BACKGROUND_STORAGE_KEY = "vrm.backgrounds.v1";
 const BACKGROUND_MIGRATED_KEY = "vrm.backgrounds.migrated.v2";
@@ -214,9 +229,9 @@ function bubbleClass(from: ChatMessage["from"], partner = false) {
   return "max-w-[86%] self-start rounded-2xl rounded-tl-md bg-white/85 px-3 py-2 text-[13px] leading-[19px] text-neutral-700";
 }
 
-function modelLabel(modelId: string) {
+function modelLabel(modelId: string, baseLabel: string) {
   return modelId === DEFAULT_MODEL_ID
-    ? "Базовая"
+    ? baseLabel
     : modelId.replace(/\.vrm$/i, "");
 }
 
@@ -358,6 +373,8 @@ function MainApp() {
     value: number;
   } | null>(null);
 
+  const t = useT();
+
   useEffect(() => {
     const unsubscribe = subscribeToUpdates(setUpdateInfo);
     void startUpdateWatcher();
@@ -456,7 +473,7 @@ function MainApp() {
         .then((status) => (status.status === "loaded" ? undefined : ttsStart()))
         .then((status) => {
           if (status?.status === "error") {
-            throw new Error(status.message || "Не удалось запустить TTS-сервер");
+            throw new Error(status.message || t("chat.ttsStartFailed"));
           }
         });
     }
@@ -637,7 +654,7 @@ function MainApp() {
         ? [
             {
               id: "summary-previous",
-              text: `Предыдущее резюме: ${summary.text}`,
+              text: `Previous summary: ${summary.text}`,
               from: "bot" as const,
             },
             ...source,
@@ -772,8 +789,13 @@ function MainApp() {
       void ensureSummary(chatId);
     } catch (error) {
       if (!controller.signal.aborted) {
-        const detail = error instanceof Error ? error.message : String(error);
-        setChatError(`Не удалось получить ответ: ${detail}`);
+        const detail =
+          error instanceof LlmError
+            ? t(LLM_ERROR_KEYS[error.code])
+            : error instanceof Error
+              ? error.message
+              : String(error);
+        setChatError(t("chat.replyFailed", { detail }));
       }
     } finally {
       if (ttsStreamRef.current?.requestId === requestId) {
@@ -824,11 +846,11 @@ function MainApp() {
 
     const chatId = currentChatKey();
     if (chatId.startsWith("group:") && !currentGroupCharacters()) {
-      setChatError("Персонажи беседы не найдены");
+      setChatError(t("chat.noGroupCharacters"));
       return;
     }
     if (!chatId.startsWith("group:") && !charactersRef.current.some((item) => item.id === chatId)) {
-      setChatError("Персонаж не найден");
+      setChatError(t("chat.noCharacter"));
       return;
     }
     noteInteraction();
@@ -869,9 +891,7 @@ function MainApp() {
     );
 
     if (offline) {
-      setChatNotice(
-        "Модель выключена — сообщение сохранено и будет отправлено после включения.",
-      );
+      setChatNotice(t("chat.savedOffline"));
       return;
     }
 
@@ -881,7 +901,7 @@ function MainApp() {
   fillDraftRef.current = (text) => {
     setChatOpen(true);
     setDraft((current) => (current.trim()) ? `${current.trim()} ${text}` : text);
-    setChatNotice("Распознанный текст добавлен в поле ввода");
+    setChatNotice(t("chat.recognizedText"));
   };
 
   const shareScreen = async () => {
@@ -897,7 +917,7 @@ function MainApp() {
       const image = new Image();
       await new Promise<void>((resolve, reject) => {
         image.onload = () => resolve();
-        image.onerror = () => reject(new Error("Не удалось прочитать снимок экрана"));
+        image.onerror = () => reject(new Error(t("chat.screenshotReadFailed")));
         image.src = blobUrl;
       });
       const scale = Math.min(
@@ -908,7 +928,7 @@ function MainApp() {
       canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
       canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
       const context = canvas.getContext("2d");
-      if (!context) throw new Error("Не удалось обработать снимок экрана");
+      if (!context) throw new Error(t("chat.screenshotProcessFailed"));
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       URL.revokeObjectURL(blobUrl);
       const jpeg = canvas.toDataURL("image/jpeg", 0.8);
@@ -963,7 +983,7 @@ function MainApp() {
       for (const [index, item] of legacy.customs.entries()) {
         try {
           const bytes = await dataUrlBytes(item.dataUrl);
-          const info = await saveBackground(`Фон ${index + 1}`, bytes);
+          const info = await saveBackground(t("background.defaultName", { index: index + 1 }), bytes);
           created.push(info);
           idMap[item.id] = info.id;
         } catch (error) {
@@ -1227,7 +1247,7 @@ function MainApp() {
                 setModelState(started);
                 if (started.status === "error") {
                   finishWake();
-                  setChatError(started.message || "Не удалось запустить модель");
+                  setChatError(started.message || t("chat.modelStartFailed"));
                 } else if (started.status === "loaded") {
                   setModelOnly(false);
                   setChatNotice("");
@@ -1468,9 +1488,9 @@ function MainApp() {
         : "bg-white shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)]";
   const navbarVisible = navbarVisibility === "always" || navbarTemporarilyShown;
   const avatarSource = activeCharacter?.avatar ?? null;
-  const avatarName = activeCharacter?.name ?? "Персонаж";
+  const avatarName = activeCharacter?.name ?? t("common.character");
   const partnerAvatarSource = groupPartner?.avatar ?? null;
-  const partnerAvatarName = groupPartner?.name ?? "Персонаж";
+  const partnerAvatarName = groupPartner?.name ?? t("common.character");
   const primaryModelId =
     targetModelId === DEFAULT_MODEL_ID || customModelsRef.current.includes(targetModelId)
       ? targetModelId
@@ -1508,7 +1528,7 @@ function MainApp() {
     };
 
     if (!speech.enabled) {
-      fail("Микрофон отключён в настройках");
+      fail(t("speech.micDisabled"));
       return;
     }
 
@@ -1555,7 +1575,7 @@ function MainApp() {
           const stt = await sttStart();
           debug(`stt status=${stt.status} message=${stt.message}`);
           if (stt.status === "error") {
-            throw new Error(stt.message || "Не удалось запустить локальный STT");
+            throw new Error(stt.message || t("speechError.local.sttFailed"));
           }
           if (disposed || !micOnRef.current) return;
 
@@ -1574,7 +1594,7 @@ function MainApp() {
           localRecorderRef.current = null;
           if (disposed || !micOnRef.current) return;
           if (!wav.byteLength) {
-            throw new Error("Речь не распознана, попробуйте ещё раз");
+            throw new SpeechCaptureError("noSpeech", "Speech was not recognized");
           }
 
           setMicPhase("starting");
@@ -1591,14 +1611,18 @@ function MainApp() {
             stopListening();
             return;
           }
-          throw new Error("Речь не распознана, попробуйте ещё раз");
+          throw new SpeechCaptureError("noSpeech", "Speech was not recognized");
         } catch (error) {
           if (disposed || !micOnRef.current) return;
-          const message = error instanceof Error ? error.message : String(error);
+          const isCapture = error instanceof SpeechCaptureError;
+          const message = isCapture
+            ? t(CAPTURE_ERROR_KEYS[error.code])
+            : error instanceof Error
+              ? error.message
+              : String(error);
           debug(`error=${message}`);
           setMicError(message);
-          const noSpeech = message.includes("Речь не распознана");
-          if (noSpeech && speech.autoRestart && micRetryRef.current < 5) {
+          if (isCapture && error.code === "noSpeech" && speech.autoRestart && micRetryRef.current < 5) {
             micRetryRef.current += 1;
             scheduleRestart(500, () => void runLocal());
             return;
@@ -1619,7 +1643,7 @@ function MainApp() {
 
     const RecognitionImpl = getSpeechRecognitionConstructor();
     if (!RecognitionImpl) {
-      fail("Распознавание речи недоступно в этом окне");
+      fail(t("speechError.local.unavailable"));
       return;
     }
 
@@ -1635,7 +1659,7 @@ function MainApp() {
         recognition.start();
       } catch {
         fatalError = true;
-        fail("Не удалось запустить распознавание речи");
+        fail(t("speechError.local.startFailed"));
       }
     };
 
@@ -1651,10 +1675,10 @@ function MainApp() {
 
     recognition.onerror = (event) => {
       const code = event.error;
-      setMicError(describeSpeechError(code));
+      setMicError(t(describeSpeechErrorKey(code), { code }));
       if (code === "aborted" || code === "no-speech") return;
       fatalError = true;
-      fail(describeSpeechError(code));
+      fail(t(describeSpeechErrorKey(code), { code }));
     };
 
     recognition.onend = () => {
@@ -1823,7 +1847,7 @@ function MainApp() {
       await writeCharacterBackgrounds(id, next);
     } catch (error) {
       console.error("Не удалось сохранить фон персонажа", error);
-      setBackgroundNotice("Не удалось сохранить фон");
+      setBackgroundNotice(t("panel.backgroundSaveFailed"));
     }
   };
 
@@ -1943,7 +1967,7 @@ function MainApp() {
     try {
       if (settingsRef.current.modelMode === "api") {
         if (!apiIsConfigured()) {
-          setChatError("Укажите Base URL и модель API в настройках");
+          setChatError(t("chat.apiNotConfigured"));
           finishWake();
           return;
         }
@@ -1974,7 +1998,7 @@ function MainApp() {
         setModelState(next);
         setModelOnly(false);
         if (next.status === "error") {
-          setChatError(next.message || "Не удалось выключить модель");
+          setChatError(next.message || t("chat.modelStopFailed"));
         }
       } else {
         const wasModelOnly = modelOnly;
@@ -1983,7 +2007,7 @@ function MainApp() {
         setModelState(next);
         if (next.status === "error") {
           finishWake();
-          setChatError(next.message || "Не удалось запустить модель");
+          setChatError(next.message || t("chat.modelStartFailed"));
         } else if (next.status === "loaded") {
           setModelOnly(false);
           setChatNotice("");
@@ -2131,7 +2155,7 @@ function MainApp() {
       return;
     }
     if (!speech.enabled) {
-      setMicError("Микрофон отключён в настройках");
+      setMicError(t("speech.micDisabled"));
       setMicPhase("error");
       return;
     }
@@ -2156,7 +2180,7 @@ function MainApp() {
       }
       new WebviewWindow("settings", {
         url: "?window=settings",
-        title: "Настройки",
+        title: t("settings.title"),
         width: 760,
         height: 640,
         center: true,
@@ -2263,7 +2287,7 @@ function MainApp() {
       void (async () => {
         try {
           const bytes = await dataUrlBytes(dataUrl);
-          const info = await saveBackground("Новый фон", bytes);
+          const info = await saveBackground(t("background.newName"), bytes);
           const url = URL.createObjectURL(
             new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }),
           );
@@ -2330,8 +2354,8 @@ function MainApp() {
       <button
         key={`${side}-${b.id}`}
         type="button"
-        title={b.label}
-        aria-label={b.label}
+        title={t(b.labelKey)}
+        aria-label={t(b.labelKey)}
         onContextMenu={
           b.id === "power"
             ? (event) => {
@@ -2446,11 +2470,11 @@ function MainApp() {
           className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${open ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
         >
           <div className="mb-3 flex items-center justify-between px-1 pt-1">
-            <span className="text-[13px] font-semibold text-neutral-800">Фон</span>
+            <span className="text-[13px] font-semibold text-neutral-800">{t("nav.bg")}</span>
             <button
               type="button"
-              aria-label="Закрыть панель фонов"
-              title="Закрыть панель фонов"
+              aria-label={t("panel.closeBackgrounds")}
+              title={t("panel.closeBackgrounds")}
               onClick={() => setOpen(false)}
               className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
             >
@@ -2461,8 +2485,8 @@ function MainApp() {
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              aria-label="Добавить фон"
-              title="Добавить фон"
+              aria-label={t("panel.addBackground")}
+              title={t("panel.addBackground")}
               onClick={() => inputRef.current?.click()}
               className="flex aspect-[4/3] items-center justify-center rounded-xl bg-white/55 text-[26px] font-light text-neutral-500 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:bg-white/80 hover:text-neutral-800"
             >
@@ -2471,8 +2495,8 @@ function MainApp() {
 
             <button
               type="button"
-              aria-label="Стандартный цвет"
-              title="Стандартный цвет"
+              aria-label={t("panel.defaultColor")}
+              title={t("panel.defaultColor")}
               onClick={() => selectBackground(DEFAULT_BACKGROUND_ID, target)}
               className="relative aspect-[4/3] rounded-xl bg-[#f4f4f5] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03]"
             >
@@ -2489,8 +2513,8 @@ function MainApp() {
                 <div key={item.id} className="group relative">
                   <button
                     type="button"
-                    aria-label={item.name || "Фон"}
-                    title={item.name || "Фон"}
+                    aria-label={item.name || t("common.background")}
+                    title={item.name || t("common.background")}
                     onClick={() => selectBackground(item.id, target)}
                     className="relative block aspect-[4/3] w-full overflow-hidden rounded-xl bg-neutral-200 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03]"
                     style={{
@@ -2509,8 +2533,8 @@ function MainApp() {
                   </button>
                   <button
                     type="button"
-                    aria-label="Открепить фон"
-                    title="Открепить фон"
+                    aria-label={t("panel.unpinBackground")}
+                    title={t("panel.unpinBackground")}
                     onClick={() => detachBackground(item.id, target)}
                     className="absolute -right-1 -top-1 hidden h-5 w-5 items-center justify-center rounded-full bg-neutral-800/80 text-[12px] leading-none text-white group-hover:flex"
                   >
@@ -2522,7 +2546,7 @@ function MainApp() {
 
           {state.attachedIds.length === 0 && (
             <p className="mt-2 px-1 text-[10px] leading-[14px] text-neutral-400">
-              Закрепите фоны в настройках персонажа или добавьте новый через «+».
+              {t("panel.noBackgrounds")}
             </p>
           )}
           {backgroundNotice && (
@@ -2559,11 +2583,11 @@ function MainApp() {
         className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${open ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
       >
         <div className="mb-2 flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-neutral-800">Одежда</span>
+          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.outfit")}</span>
           <button
             type="button"
-            aria-label="Закрыть выбор модели"
-            title="Закрыть выбор модели"
+            aria-label={t("panel.closeModels")}
+            title={t("panel.closeModels")}
             onClick={() => setOpen(false)}
             className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
           >
@@ -2581,7 +2605,7 @@ function MainApp() {
                 : "bg-white/60 text-neutral-700 hover:bg-white/90"
             }`}
           >
-            <span>Базовая модель</span>
+            <span>{t("panel.baseModel")}</span>
             {modelId === DEFAULT_MODEL_ID && <span>✓</span>}
           </button>
 
@@ -2598,14 +2622,14 @@ function MainApp() {
                     : "bg-white/60 text-neutral-700 hover:bg-white/90"
                 }`}
               >
-                <span className="min-w-0 truncate">{modelLabel(fileName)}</span>
+                <span className="min-w-0 truncate">{modelLabel(fileName, t("panel.baseModel"))}</span>
                 {modelId === fileName && <span>✓</span>}
               </button>
             ))}
 
           {(!character || characterModelIds(character).length === 0) && (
             <p className="px-1 text-[10px] leading-[14px] text-neutral-400">
-              Закрепите модели для персонажа в настройках.
+              {t("panel.noModels")}
             </p>
           )}
 
@@ -2614,7 +2638,7 @@ function MainApp() {
             onClick={() => void openSettings()}
             className="mt-1 rounded-md border border-neutral-300 bg-white/60 px-2 py-1.5 text-[11px] text-neutral-600 hover:bg-white/90"
           >
-            Настроить модели…
+            {t("panel.configureModels")}
           </button>
         </div>
       </div>
@@ -2631,11 +2655,11 @@ function MainApp() {
         className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${charactersOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
       >
         <div className="mb-3 flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-neutral-800">Персонажи</span>
+          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.user")}</span>
           <button
             type="button"
-            aria-label="Закрыть список персонажей"
-            title="Закрыть список персонажей"
+            aria-label={t("panel.closeCharacters")}
+            title={t("panel.closeCharacters")}
             onClick={() => setCharactersOpen(false)}
             className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
           >
@@ -2646,8 +2670,8 @@ function MainApp() {
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            aria-label="Управление персонажами"
-            title="Управление персонажами"
+            aria-label={t("panel.manageCharacters")}
+            title={t("panel.manageCharacters")}
             onClick={() => void openSettings()}
             className="flex aspect-[4/3] items-center justify-center rounded-xl bg-white/55 text-[26px] font-light text-neutral-500 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:bg-white/80 hover:text-neutral-800"
           >
@@ -2667,7 +2691,7 @@ function MainApp() {
                 {character.name}
               </span>
               <span className="max-w-full truncate text-[10px] text-neutral-400">
-                {modelLabel(character.modelId)}
+                {modelLabel(character.modelId, t("panel.baseModel"))}
               </span>
               {activeCharacterId === character.id && (
                 <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-neutral-800/80 text-[10px] text-white">
@@ -2691,11 +2715,11 @@ function MainApp() {
         className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${reactionsOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
       >
         <div className="mb-3 flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-neutral-800">Эмоции</span>
+          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.reactions")}</span>
           <button
             type="button"
-            aria-label="Закрыть панель эмоций"
-            title="Закрыть панель эмоций"
+            aria-label={t("reaction.close")}
+            title={t("reaction.close")}
             onClick={() => setReactionsOpen(false)}
             className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
           >
@@ -2708,8 +2732,8 @@ function MainApp() {
             <button
               key={id}
               type="button"
-              aria-label={REACTION_LABELS[id]}
-              title={REACTION_LABELS[id]}
+              aria-label={t(reactionKey(id))}
+              title={t(reactionKey(id))}
               onClick={() => triggerReaction(id)}
               className={`flex min-h-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03] ${
                 activeReaction === id
@@ -2718,7 +2742,7 @@ function MainApp() {
               }`}
             >
               <span className="text-[11px] font-medium leading-tight">
-                {REACTION_LABELS[id]}
+                {t(reactionKey(id))}
               </span>
               <span className="text-[9px] leading-tight text-neutral-400">
                 {`[[reaction:${id}]]`}
@@ -2728,7 +2752,7 @@ function MainApp() {
         </div>
 
         <p className="mt-3 px-1 text-[10px] leading-[14px] text-neutral-500">
-          Нажми эмоцию, чтобы посмотреть анимацию. В чате сообщения не добавляются.
+          {t("reaction.hint")}
         </p>
       </div>
     </div>
@@ -2744,11 +2768,11 @@ function MainApp() {
         className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${groupPanelOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
       >
         <div className="mb-3 flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-neutral-800">Беседа</span>
+          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.group")}</span>
           <button
             type="button"
-            aria-label="Закрыть выбор беседы"
-            title="Закрыть выбор беседы"
+            aria-label={t("panel.closeGroup")}
+            title={t("panel.closeGroup")}
             onClick={() => setGroupPanelOpen(false)}
             className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
           >
@@ -2762,7 +2786,7 @@ function MainApp() {
             onClick={() => void endGroup()}
             className="mb-3 w-full rounded-full bg-rose-200/70 px-3 py-2 text-[11px] font-medium text-rose-900 transition hover:bg-rose-200"
           >
-            Завершить беседу
+            {t("panel.endGroup")}
           </button>
         )}
 
@@ -2782,7 +2806,7 @@ function MainApp() {
                   {character.name}
                 </span>
                 <span className="max-w-full truncate text-[10px] text-neutral-400">
-                  {modelLabel(character.modelId)}
+                  {modelLabel(character.modelId, t("panel.baseModel"))}
                 </span>
                 {groupPartnerId === character.id && (
                   <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-neutral-800/80 text-[10px] text-white">
@@ -2794,7 +2818,7 @@ function MainApp() {
         </div>
 
         <p className="mt-3 px-1 text-[10px] leading-[14px] text-neutral-500">
-          Выбери второго персонажа — он появится справа от чата.
+          {t("panel.groupHint")}
         </p>
       </div>
     </div>
@@ -2807,10 +2831,10 @@ function MainApp() {
       <span className="mic-dot mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle" />
       <span className="align-middle">
         {micPhase === "starting"
-          ? "микрофон..."
+          ? t("speech.micStarting")
           : micPhase === "listening"
-            ? "слушаю"
-            : micError || "ошибка микрофона"}
+            ? t("speech.micListening")
+            : micError || t("speech.micError")}
       </span>
     </div>
   );
@@ -2818,8 +2842,8 @@ function MainApp() {
   const windowResizeHandle = (
     <div
       role="separator"
-      aria-label="Изменить высоту окна"
-      title="Изменить высоту окна"
+      aria-label={t("resize.windowHeight")}
+      title={t("resize.windowHeight")}
       onPointerDown={(event) => beginResize("window", event)}
       onPointerMove={moveResize}
       onPointerUp={endResize}
@@ -2922,8 +2946,8 @@ function MainApp() {
         {chatOpen && !immersiveMode && (
           <div
             role="separator"
-            aria-label="Изменить ширину чата"
-            title="Изменить ширину чата"
+            aria-label={t("resize.chatWidth")}
+            title={t("resize.chatWidth")}
             onPointerDown={(event) => beginResize("chat", event)}
             onPointerMove={moveResize}
             onPointerUp={endResize}
@@ -2941,8 +2965,8 @@ function MainApp() {
             {messages.map((message) => {
               const isPartner = groupActive && message.speakerId === groupPartnerId;
               const speakerName = isPartner
-                ? groupPartner?.name ?? "Персонаж"
-                : activeCharacter?.name ?? "Персонаж";
+                ? groupPartner?.name ?? t("common.character")
+                : activeCharacter?.name ?? t("common.character");
               const imageFile = message.imageFile;
               const imageUrl = imageFile ? chatImageUrls[imageFile] : undefined;
               return (
@@ -2961,7 +2985,7 @@ function MainApp() {
                     {imageFile && imageUrl && (
                       <button
                         type="button"
-                        title="Открыть полный размер"
+                        title={t("chat.openFullSize")}
                         onClick={() =>
                           void openChatImage(imageFile).catch((error) =>
                             setChatError(
@@ -2973,7 +2997,7 @@ function MainApp() {
                       >
                         <img
                           src={imageUrl}
-                          alt="Скриншот экрана"
+                          alt={t("chat.screenshotAlt")}
                           className="max-h-[180px] w-full object-cover"
                         />
                       </button>
@@ -2981,7 +3005,7 @@ function MainApp() {
                     {message.text}
                     {message.pending && (
                       <span
-                        title="Ожидает ответа"
+                        title={t("chat.pending")}
                         className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white/90"
                       />
                     )}
@@ -2991,7 +3015,7 @@ function MainApp() {
             })}
             {generating && (
               <div
-                aria-label="думает"
+                aria-label={t("chat.thinking")}
                 className={`chat-message chat-message-bot ${bubbleClass("bot")} flex items-center gap-1`}
               >
                 <span className="chat-typing-dot" />
@@ -3019,15 +3043,15 @@ function MainApp() {
             )}
             <div className="flex items-center gap-2">
               <input
-                aria-label="Сообщение"
+                aria-label={t("chat.message")}
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                placeholder="Написать сообщение..."
+                placeholder={t("chat.placeholder")}
                 className="chat-input min-w-0 flex-1 rounded-full bg-neutral-300/40 px-4 py-2 text-[12px] text-neutral-700 outline-none backdrop-blur-2xl backdrop-saturate-150 placeholder:text-neutral-500"
               />
               <button
                 type="submit"
-                aria-label="Отправить сообщение"
+                aria-label={t("chat.send")}
                 disabled={!draft.trim() || generating}
                 className="chat-send flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-300/55 text-[15px] text-neutral-700 backdrop-blur-2xl backdrop-saturate-150 hover:bg-neutral-300/70 disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -3150,7 +3174,7 @@ function MainApp() {
           <div className="rounded-[24px] bg-[#f7f7f8]/95 p-4 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.45)]">
             <div className="mb-3 flex items-center justify-between">
               <span className="text-[13px] font-semibold text-neutral-800">
-                Обрезка фона
+                {t("crop.title")}
               </span>
               <span className="text-[11px] text-neutral-500">9:16</span>
             </div>
@@ -3200,7 +3224,7 @@ function MainApp() {
             </div>
 
             <div className="mt-3 flex items-center gap-3">
-              <span className="text-[11px] text-neutral-500">Масштаб</span>
+              <span className="text-[11px] text-neutral-500">{t("crop.scale")}</span>
               <input
                 type="range"
                 min="1"
@@ -3222,7 +3246,7 @@ function MainApp() {
                 onClick={() => setCropSource(null)}
                 className="flex-1 rounded-full bg-white/70 px-3 py-2 text-[12px] text-neutral-600 transition hover:bg-white"
               >
-                Отмена
+                {t("crop.cancel")}
               </button>
               <button
                 type="button"
@@ -3230,7 +3254,7 @@ function MainApp() {
                 disabled={!cropImageSize}
                 className="flex-1 rounded-full bg-neutral-800/85 px-3 py-2 text-[12px] text-white transition hover:bg-neutral-800 disabled:opacity-40"
               >
-                Применить
+                {t("crop.apply")}
               </button>
             </div>
           </div>
@@ -3255,14 +3279,14 @@ function MainApp() {
               onClick={() => void startAi()}
               className="w-full rounded-lg px-3 py-2 text-left text-[12px] text-neutral-700 transition hover:bg-neutral-200/70"
             >
-              Запустить
+              {t("power.start")}
             </button>
             <button
               type="button"
               onClick={() => void startModelOnly()}
               className="w-full rounded-lg px-3 py-2 text-left text-[12px] text-amber-800 transition hover:bg-amber-100/70"
             >
-              Запустить без ИИ
+              {t("power.startWithoutAi")}
             </button>
           </div>
         </>
@@ -3296,7 +3320,7 @@ function MainApp() {
                 }`}
               >
                 <img src={option.icon} alt="" draggable={false} className="h-4 w-4 shrink-0" />
-                <span>{option.label}</span>
+                <span>{t(option.labelKey)}</span>
                 {viewMode === option.id && <span className="ml-auto text-[11px]">✓</span>}
               </button>
             ))}
@@ -3307,8 +3331,8 @@ function MainApp() {
       {navbarVisibility === "hidden" && (
         <button
           type="button"
-          aria-label={navbarTemporarilyShown ? "Скрыть меню" : "Показать меню"}
-          title={navbarTemporarilyShown ? "Скрыть меню" : "Показать меню"}
+          aria-label={navbarTemporarilyShown ? t("nav.hideMenu") : t("nav.showMenu")}
+          title={navbarTemporarilyShown ? t("nav.hideMenu") : t("nav.showMenu")}
           onClick={() => {
             if (navbarTemporarilyShown) hideNavbar();
             else showNavbarFor(35000);
