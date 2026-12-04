@@ -1,18 +1,19 @@
 {
   "name": "vrmapp",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.0-pre.7",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:pre": "VITE_CHANNEL=prerelease VITE_DEV_PORT=1421 vite",
+    "dev:pre": "cross-env VITE_CHANNEL=prerelease VITE_DEV_PORT=1421 vite",
     "build": "tsc && vite build",
-    "build:pre": "VITE_CHANNEL=prerelease npm run build",
+    "build:pre": "cross-env VITE_CHANNEL=prerelease npm run build",
     "preview": "vite preview",
     "test": "vitest run",
     "tauri": "tauri",
-    "tauri:dev:pre": "VITE_CHANNEL=prerelease tauri dev --config src-tauri/tauri.prerelease.conf.json --features prerelease",
-    "tauri:build:pre": "VITE_CHANNEL=prerelease RUSTFLAGS=\"--remap-path-prefix=$HOME=/home/user\" tauri build --config src-tauri/tauri.prerelease.conf.json --features prerelease",
+    "tauri:dev:pre": "cross-env VITE_CHANNEL=prerelease tauri dev --config src-tauri/tauri.prerelease.conf.json --features prerelease",
+    "tauri:build:pre": "cross-env VITE_CHANNEL=prerelease RUSTFLAGS=\"--remap-path-prefix=$HOME=/home/user\" tauri build --config src-tauri/tauri.prerelease.conf.json --features prerelease",
+    "tauri:build:pre:windows": "cross-env VITE_CHANNEL=prerelease tauri build --config src-tauri/tauri.prerelease.conf.json --config src-tauri/tauri.windows.conf.json --features prerelease",
     "release:pre": "node scripts/release-pre.mjs"
   },
   "dependencies": {
@@ -35,6 +36,7 @@
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.0.2",
     "autoprefixer": "^10.7.0",
+    "cross-env": "^7.0.3",
     "postcss": "^8.5.33",
     "tailwindcss": "^3.4.19",
     "typescript": "~6.0.3",
