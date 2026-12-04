@@ -34,9 +34,15 @@ function findBySuffix(files, suffix) {
   return files.find((file) => file.endsWith(suffix));
 }
 
+// `gh release upload` turns spaces into dots when it creates release assets.
+// Keep the manifest URL in sync with the name GitHub actually stores.
+function assetName(file) {
+  return basename(file).replaceAll(" ", ".");
+}
+
 function assetUrl(repo, tag, file) {
   return `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(
-    basename(file),
+    assetName(file),
   )}`;
 }
 
