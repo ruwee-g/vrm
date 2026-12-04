@@ -4,16 +4,23 @@ on:
   push:
     tags:
       - "v*-pre.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, e.g. v0.1.0-pre.7"
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: prerelease-${{ github.ref_name }}
+  group: prerelease-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
   NODE_VERSION: "22"
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
   RELEASE_NOTES: |
     Alpha pre-release with the universal GGUF launcher, recommended model catalog,
     resumable model downloads, and Windows x64 support.
@@ -27,7 +34,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" \
@@ -46,9 +53,11 @@ jobs:
 
   build-macos:
     needs: create-release
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -81,6 +90,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -124,7 +135,7 @@ jobs:
         run: |
           VERSION=$(node -p "require('./src-tauri/tauri.prerelease.conf.json').version")
           node scripts/release-latest.mjs \
-            --tag "$GITHUB_REF_NAME" \
+            --tag "$RELEASE_TAG" \
             --version "$VERSION" \
             --notes "$RELEASE_NOTES" \
             --macos-dir artifacts/macos-arm64 \
@@ -134,7 +145,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
+          gh release upload "$RELEASE_TAG" \
             artifacts/macos-arm64/* \
             artifacts/windows-x64/* \
             latest.json \
@@ -148,6 +159,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "latest.json is already up to date"
           else
-            git commit -m "Publish $GITHUB_REF_NAME updater manifest"
+            git commit -m "Publish $RELEASE_TAG updater manifest"
             git push origin HEAD:main
           fi

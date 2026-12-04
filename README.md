@@ -109,7 +109,7 @@ TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/vrm-pre-release.key" npm run tauri:build
 Основной путь релиза — workflow `.github/workflows/release.yml`. Он запускается по тегу вида `v*-pre.*` и:
 
 1. создаёт GitHub Release с флагом **pre-release**;
-2. собирает macOS arm64 (`.dmg`, `.app.tar.gz` + `.sig`) на `macos-15`;
+2. собирает macOS arm64 (`.dmg`, `.app.tar.gz` + `.sig`) на `macos-26`;
 3. собирает Windows x64 NSIS (`.exe` + `.exe.sig`) на `windows-latest`;
 4. загружает артефакты в Release;
 5. собирает `latest.json` с `darwin-aarch64` и `windows-x86_64`, загружает его в Release и коммитит в `main`.
@@ -125,6 +125,8 @@ TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/vrm-pre-release.key" npm run tauri:build
 git tag v0.1.0-pre.7
 git push origin v0.1.0-pre.7
 ```
+
+Если сборку нужно повторить без нового тега: `Actions` → `Release pre-release` → `Run workflow`, укажи существующий тег (например, `v0.1.0-pre.7`).
 
 Если `main` защищён от push из Actions, job `publish` не сможет обновить `latest.json`; тогда разреши push для GitHub Actions или переключи endpoint updater на `releases/latest/download/latest.json`.
 
