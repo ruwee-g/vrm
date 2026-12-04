@@ -1,11 +1,15 @@
 {
-  "version": "0.1.0-pre.6",
-  "notes": "Локальная озвучка: 5 моделей с тегами языков и статусами загрузки, выбор голоса, языка и референса, сглаживание пауз; потоковый вывод ответов.",
-  "pub_date": "2026-11-29T04:30:38.131Z",
+  "version": "0.1.0-pre.7",
+  "notes": "Alpha pre-release: universal GGUF launcher, recommended model catalog, resumable downloads, macOS arm64 and Windows x64. Windows alpha: chat, GGUF models, TTS, notifications, screenshots; system audio and local Parakeet STT are not available yet.",
+  "pub_date": "2026-12-04T09:43:40.902Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEF4Vjc2TkVnZFdSbTd6Z2s3dmNRWEdRaS8vUXZxME5QVUlxWHM5bStidW5OZ2dCMnVkcitkcUtGYVVHSll0RTljZHNGaHBLbU1jY0ZmNGRKbnV1SUFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTI2NjIxCWZpbGU6VlJNIFByZS1SZWxlYXNlLmFwcC50YXIuZ3oJdmVyc2lvbjowLjEuMC1wcmUuNgp2MDZiMGpOcE1BOGxwSnVnd1VMMzhUc2lHOWd5K01jOTlkSk5NazBiYkVmTDFoRk9WdVVONTBmQ0J4SFA3U0FYc1JSRWM4MkFDajVOTGtSV1ZOelpBdz09Cg==",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.0-pre.6/VRM.Pre-Release.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUE40Z254dzIzbkFSc0UvSHF2TjJya2RqWlpGOXY2bVFnUlBsNUwrTFh5YVAwWlljNEw0OXRpY1Jpb044eUpPVXNLZkk2ZEQ0MVpkS0lQZGpHTlhPSlF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Mzc3MDcyCWZpbGU6VlJNIFByZS1SZWxlYXNlLmFwcC50YXIuZ3oJdmVyc2lvbjowLjEuMC1wcmUuNwpSSTlJODBNdndQSDl0TUlzMHVKeWFFMlhucCtQUmMvejZjV2ppZDg1RGRKMkl5RXJKNVJWNXcya0oza0h5M2NvQytWenN3SUxKVVdaaGJEWlN6SFJCUT09Cg==",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.0-pre.7/VRM.Pre-Release.app.tar.gz"
+    },
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEI5K05kNGFFM3NuRi9PYnpyZEJDRXczanZQRTRjV2J3LzF1UVlsbnR6bFYvYTV1a0NNODRscjR1RDZoYytGNkw5LzhCMTFtU0tUYmpBaGp5RGFDeHdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Mzc2ODM3CWZpbGU6VlJNIFByZS1SZWxlYXNlXzAuMS4wLXByZS43X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMC1wcmUuNwpZL0Z5akhsV0MvYVlhbHRIVWVwQkFrN1FCQVJlYjFQWU4zUWQvalhUZmp2emZXeTBLRVpIU0M5ZkVYQXlYcTQzR1Z4WHlUV0JQUmdyYTQ1K1cyTjBBZz09Cg==",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.0-pre.7/VRM.Pre-Release_0.1.0-pre.7_x64-setup.exe"
     }
   }
 }
