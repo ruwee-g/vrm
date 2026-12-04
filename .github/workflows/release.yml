@@ -145,10 +145,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "$RELEASE_TAG" \
-            artifacts/macos-arm64/* \
-            artifacts/windows-x64/* \
-            latest.json \
+          files=()
+          while IFS= read -r -d '' file; do
+            files+=("$file")
+          done < <(find artifacts -type f -print0)
+          gh release upload "$RELEASE_TAG" "${files[@]}" latest.json \
             --clobber \
             --repo "$GITHUB_REPOSITORY"
       - name: Commit updater manifest
