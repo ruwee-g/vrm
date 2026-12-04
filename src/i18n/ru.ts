@@ -125,6 +125,8 @@ export const ru: Record<TranslationKey, string> = {
   "speechError.local.noSpeech": "Речь не распознана, попробуйте ещё раз",
   "speechError.local.unavailable":
     "Распознавание речи недоступно в этом окне",
+  "speechError.local.platformUnsupported":
+    "Локальное распознавание речи пока недоступно на этой платформе",
   "speechError.local.startFailed": "Не удалось запустить распознавание речи",
   "speechError.capture.permission":
     "Разрешите доступ к микрофону в настройках системы",
@@ -222,6 +224,8 @@ export const ru: Record<TranslationKey, string> = {
   "settings.general.systemAudio.connected":
     "Слушает системный звук (чанков: {chunks}).",
   "settings.general.systemAudio.connecting": "Подключение к системному звуку…",
+  "settings.general.systemAudio.unsupported":
+    "Захват системного звука пока недоступен на этой платформе.",
   "settings.general.manualMusic.label": "Ручной режим музыки",
   "settings.general.manualMusic.description":
     "Принудительно включает танцевальное состояние для живой модели. Полезно для проверки анимации.",

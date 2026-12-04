@@ -124,6 +124,8 @@ export const en = {
   "speechError.local.noSpeech": "Speech was not recognized, try again",
   "speechError.local.unavailable":
     "Speech recognition is not available in this window",
+  "speechError.local.platformUnsupported":
+    "Local speech recognition isn't available on this platform yet",
   "speechError.local.startFailed": "Couldn't start speech recognition",
   "speechError.capture.permission":
     "Allow microphone access in system settings",
@@ -222,6 +224,8 @@ export const en = {
   "settings.general.systemAudio.connected":
     "Listening to system audio (chunks: {chunks}).",
   "settings.general.systemAudio.connecting": "Connecting to system audio…",
+  "settings.general.systemAudio.unsupported":
+    "System audio capture isn't available on this platform yet.",
   "settings.general.manualMusic.label": "Manual music mode",
   "settings.general.manualMusic.description":
     "Forces the dancing state for the live model. Useful for checking the animation.",

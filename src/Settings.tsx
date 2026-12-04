@@ -57,23 +57,31 @@ import {
   apiListModels,
   base64ToArrayBuffer,
   cancelSpeechDownload,
+  cancelModelDownload,
   cancelTtsDownload,
   characterModelIds,
   clearChat,
   dataUrlBytes,
   deleteBackground,
   deleteMemories,
+  deleteRecommendedModel,
   deleteSpeechModel,
   deleteTtsModel,
   deleteTtsRunner,
   deleteVrmModel,
+  downloadLlmRunner,
+  downloadRecommendedModel,
   downloadSpeechModel,
   downloadTtsModel,
   downloadTtsRunner,
   emptyCharacterBackgrounds,
+  findMmproj,
+  inspectGguf,
   listBackgrounds,
   listGroupChats,
+  listRecommendedModels,
   listVrmModels,
+  llmRunnerInfo,
   modelStatus,
   normalizeCharacterBackgrounds,
   openDataDir,
@@ -86,6 +94,7 @@ import {
   readSettings,
   renameBackground,
   renameVrmModel,
+  runnerInfo,
   saveBackground,
   saveVrmModel,
   saveVrmPreview,
@@ -117,6 +126,8 @@ import {
   type Character,
   type CharacterBackgrounds,
   type ChatAppearance,
+  type ContextMode,
+  type GgufInfo,
   type GroupChatInfo,
   type GroupResponseLength,
   type GroupSettings,
@@ -128,6 +139,8 @@ import {
   type NavbarVisibility,
   type PersonaSettings,
   type Reasoning,
+  type RunnerFlavor,
+  type RunnerInfo,
   type SpeechDownloadProgress,
   type SpeechEngine,
   type SpeechModelInfo,
@@ -141,6 +154,24 @@ import {
   type TtsSettings,
   type TtsSpeakMode,
 } from "./store";
+import {
+  MODEL_DOWNLOAD_PROGRESS_EVENT,
+  findQuantByPath,
+  formatBytes,
+  quantById,
+  quantTier,
+  sortFamilies,
+  sortQuants,
+  type ModelDownloadProgress,
+  type QuantTier,
+  type RecommendedModelFamily,
+} from "./modelCatalog";
+import {
+  isWindows,
+  loadPlatformInfo,
+  platformCapabilities,
+  type PlatformCapabilities,
+} from "./platform";
 import {
   TTS_MODEL_OPTIONS,
   ttsDownloadBadge,
@@ -167,6 +198,21 @@ import { renderVrmPreview, VrmPreviewError } from "./vrmPreview";
 const CONTEXT_SIZES = [2048, 4096, 8192, 16384, 32768, 65536];
 const KV_CACHES: KvCache[] = ["f16", "q8_0"];
 const REASONINGS: Reasoning[] = ["off", "low", "medium", "high"];
+const CONTEXT_MODES: ContextMode[] = ["auto", "manual"];
+const RUNNER_FLAVORS: RunnerFlavor[] = ["cpu", "cuda"];
+const CONTEXT_MODE_LABELS: Record<ContextMode, TranslationKey> = {
+  auto: "settings.model.local.contextAuto",
+  manual: "settings.model.local.contextManual",
+};
+const RUNNER_FLAVOR_LABELS: Record<RunnerFlavor, TranslationKey> = {
+  cpu: "settings.model.local.runnerFlavorCpu",
+  cuda: "settings.model.local.runnerFlavorCuda",
+};
+const QUANT_TIER_LABELS: Record<QuantTier, TranslationKey> = {
+  compact: "settings.model.local.tier.compact",
+  balanced: "settings.model.local.tier.balanced",
+  quality: "settings.model.local.tier.quality",
+};
 const GROUP_LENGTHS: GroupResponseLength[] = ["short", "normal", "detailed"];
 const GROUP_LENGTH_LABELS: Record<GroupResponseLength, TranslationKey> = {
   short: "settings.group.length.short",
@@ -903,6 +949,18 @@ export default function Settings() {
   const [section, setSection] = useState<SectionId>("general");
   const [ggufExists, setGgufExists] = useState<boolean | null>(null);
   const [runnerExists, setRunnerExists] = useState<boolean | null>(null);
+  const [catalogFamilies, setCatalogFamilies] = useState<RecommendedModelFamily[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState("");
+  const [familyId, setFamilyId] = useState("");
+  const [quantId, setQuantId] = useState("");
+  const [modelDownload, setModelDownload] = useState<ModelDownloadProgress | null>(null);
+  const [llmRunner, setLlmRunner] = useState<RunnerInfo | null>(null);
+  const [runnerBusy, setRunnerBusy] = useState(false);
+  const [ggufInfo, setGgufInfo] = useState<GgufInfo | null>(null);
+  const [autoMmproj, setAutoMmproj] = useState<string | null>(null);
+  const [platformCaps, setPlatformCaps] = useState<PlatformCapabilities | null>(null);
+  const [platformIsWindows, setPlatformIsWindows] = useState(false);
   const [status, setStatus] = useState<ModelStatus>({ status: "idle", message: "" });
   const [loading, setLoading] = useState(false);
   const [avatarError, setAvatarError] = useState("");
@@ -983,6 +1041,7 @@ export default function Settings() {
   const speechTestTextRef = useRef("");
   const speechTestRunRef = useRef(0);
   const ttsTestRunRef = useRef(0);
+  const catalogSelectionTouchedRef = useRef(false);
   const localTestRecorderRef = useRef<LocalMicRecorder | null>(null);
   const personaPreviewName = settings.persona?.name?.trim() || "User";
 
@@ -1601,6 +1660,104 @@ export default function Settings() {
     );
   };
 
+  const reloadRecommended = async (): Promise<RecommendedModelFamily[] | null> => {
+    setCatalogError("");
+    try {
+      const payload = await listRecommendedModels();
+      const families = sortFamilies(payload.families);
+      setCatalogFamilies(families);
+      return families;
+    } catch (error) {
+      setCatalogError(error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    void reloadRecommended().finally(() => {
+      if (active) setCatalogLoading(false);
+    });
+    void loadPlatformInfo().then((info) => {
+      if (!active) return;
+      setPlatformCaps(platformCapabilities(info));
+      setPlatformIsWindows(isWindows(info));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!catalogFamilies.length || catalogSelectionTouchedRef.current) return;
+    const match = settings.ggufPath
+      ? findQuantByPath(catalogFamilies, settings.ggufPath)
+      : null;
+    const family = match?.family ?? catalogFamilies[0];
+    const quant = match?.quant ?? sortQuants(family.files)[0] ?? null;
+    setFamilyId(family.id);
+    setQuantId(quant?.id ?? "");
+  }, [catalogFamilies, settings.ggufPath]);
+
+  useEffect(() => {
+    if (!settings.ggufPath) {
+      setGgufInfo(null);
+      setAutoMmproj(null);
+      return;
+    }
+    let active = true;
+    void inspectGguf(settings.ggufPath)
+      .then((info) => {
+        if (active) setGgufInfo(info);
+      })
+      .catch(() => {
+        if (active) setGgufInfo(null);
+      });
+    void findMmproj(settings.ggufPath)
+      .then((found) => {
+        if (active) setAutoMmproj(found);
+      })
+      .catch(() => {
+        if (active) setAutoMmproj(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [settings.ggufPath]);
+
+  useEffect(() => {
+    let active = true;
+    const request = settings.runnerPath
+      ? runnerInfo(settings.runnerPath)
+      : llmRunnerInfo();
+    void request
+      .then((info) => {
+        if (active) setLlmRunner(info);
+      })
+      .catch(() => {
+        if (active) setLlmRunner(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [settings.runnerPath]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<ModelDownloadProgress>(
+      MODEL_DOWNLOAD_PROGRESS_EVENT,
+      ({ payload }) => {
+        setModelDownload(payload);
+        if (payload.done && !payload.cancelled && !payload.error) {
+          void reloadRecommended();
+        }
+      },
+    ).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
   const enableNotifications = async () => {
     setNotificationBusy(true);
     setNotificationNotice(null);
@@ -1653,6 +1810,16 @@ export default function Settings() {
       console.error("Не удалось сохранить настройки речи", error),
     );
   };
+
+  // Local Parakeet STT only ships with the macOS arm64 build. If settings
+  // sync from another machine, fall back to Web Speech instead of leaving a
+  // dead engine selected.
+  useEffect(() => {
+    if (!platformCaps || platformCaps.localSpeech) return;
+    if (settings.speech.engine !== "localParakeet") return;
+    void updateSpeech({ engine: "webSpeech" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [platformCaps, settings.speech.engine]);
 
   const updateTts = async (patch: Partial<TtsSettings>): Promise<void> => {
     const previous = settings.tts;
@@ -2218,6 +2385,73 @@ export default function Settings() {
     }
   };
 
+  const selectCatalogFamily = (id: string) => {
+    const family = catalogFamilies.find((item) => item.id === id);
+    catalogSelectionTouchedRef.current = true;
+    setFamilyId(id);
+    setQuantId(family ? (sortQuants(family.files)[0]?.id ?? "") : "");
+  };
+
+  const selectCatalogQuant = (id: string) => {
+    catalogSelectionTouchedRef.current = true;
+    setQuantId(id);
+  };
+
+  const downloadSelectedModel = async () => {
+    if (!familyId || !quantId) return;
+    try {
+      const payload = await downloadRecommendedModel(familyId, quantId);
+      setCatalogFamilies(sortFamilies(payload.families));
+    } catch (error) {
+      setModelNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const cancelSelectedDownload = async () => {
+    try {
+      await cancelModelDownload();
+    } catch (error) {
+      setModelNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const useSelectedModel = () => {
+    const family = catalogFamilies.find((item) => item.id === familyId);
+    const quant = family ? quantById(family, quantId) : null;
+    if (!family || !quant) return;
+    updateSettings({
+      ggufPath: quant.path,
+      localVision: family.vision,
+      mmprojPath: family.vision ? (family.mmproj?.path ?? "") : "",
+    });
+    setStatus({ status: "idle", message: "" });
+    setModelNotice(t("settings.model.local.selectedNotice"));
+  };
+
+  const removeSelectedModel = async () => {
+    if (!familyId || !quantId) return;
+    try {
+      const payload = await deleteRecommendedModel(familyId, quantId);
+      setCatalogFamilies(sortFamilies(payload.families));
+    } catch (error) {
+      setModelNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const installLlmRunner = async () => {
+    setRunnerBusy(true);
+    setModelNotice("");
+    try {
+      const info = await downloadLlmRunner();
+      setLlmRunner(info);
+      updateSettings({ runnerPath: info.path });
+    } catch (error) {
+      setModelNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRunnerBusy(false);
+    }
+  };
+
   const loadModel = async () => {
     setLoading(true);
     setStatus({ status: "loading", message: t("settings.model.local.loading") });
@@ -2754,7 +2988,35 @@ export default function Settings() {
     characterBackgroundState.attachedIds.includes(item.id),
   );
   const fileName = settings.ggufPath.split(/[\\/]/).pop() || settings.ggufPath;
-  const localEngine = settings.speech.engine === "localParakeet";
+  const systemAudioSupported = platformCaps ? platformCaps.systemAudio : true;
+  const localSpeechSupported = platformCaps ? platformCaps.localSpeech : true;
+  const visibleSpeechEngines = localSpeechSupported
+    ? SPEECH_ENGINES
+    : SPEECH_ENGINES.filter((item) => item.value !== "localParakeet");
+  const effectiveSpeechEngine: SpeechEngine = visibleSpeechEngines.some(
+    (item) => item.value === settings.speech.engine,
+  )
+    ? settings.speech.engine
+    : "webSpeech";
+  const selectedFamily =
+    catalogFamilies.find((family) => family.id === familyId) ?? null;
+  const selectedQuants = selectedFamily ? sortQuants(selectedFamily.files) : [];
+  const selectedQuant = selectedFamily ? quantById(selectedFamily, quantId) : null;
+  const selectedFileDownloading =
+    modelDownload &&
+    !modelDownload.done &&
+    modelDownload.familyId === (selectedFamily?.id ?? "") &&
+    modelDownload.file === (selectedQuant?.file ?? "");
+  const activeDownload = selectedFileDownloading ? modelDownload : null;
+  const runningDownload = modelDownload && !modelDownload.done ? modelDownload : null;
+  const runnerFlags = llmRunner?.flags
+    ? Object.entries(llmRunner.flags)
+        .filter(([, enabled]) => enabled)
+        .map(([flag]) => flag)
+    : [];
+  const formatContextTokens = (value: number): string =>
+    value >= 1000 ? `${Math.round(value / 1000)}k` : String(value);
+  const localEngine = effectiveSpeechEngine === "localParakeet";
   const visibleLanguages = localEngine
     ? SPEECH_LANGUAGES.filter((item) => isParakeetLanguage(item.value))
     : SPEECH_LANGUAGES;
@@ -3001,9 +3263,14 @@ export default function Settings() {
                       label={t("settings.general.systemAudio.label")}
                       description={t("settings.general.systemAudio.description")}
                       checked={settings.systemAudioDance ?? false}
+                      disabled={!systemAudioSupported}
                       onChange={(value) => void toggleSystemAudioDance(value)}
                     />
-                    {settings.systemAudioDance && (
+                    {!systemAudioSupported ? (
+                      <Helper className="mt-2">
+                        {t("settings.general.systemAudio.unsupported")}
+                      </Helper>
+                    ) : settings.systemAudioDance ? (
                       <Notice
                         tone={
                           systemAudioState?.error ||
@@ -3026,7 +3293,7 @@ export default function Settings() {
                                 })
                               : t("settings.general.systemAudio.connecting")}
                       </Notice>
-                    )}
+                    ) : null}
                   </div>
                   <ToggleRow
                     label={t("settings.general.manualMusic.label")}
@@ -3158,6 +3425,160 @@ export default function Settings() {
                 description={t("settings.model.local.description")}
                 className={(settings.modelMode ?? "local") === "local" ? "is-current" : ""}
               >
+                <div className="settings-subhead">
+                  {t("settings.model.local.recommended")}
+                </div>
+                {catalogError && (
+                  <Helper tone="error">
+                    {t("settings.model.local.catalogError", { error: catalogError })}
+                  </Helper>
+                )}
+                {catalogLoading ? (
+                  <Helper>{t("settings.model.local.catalogLoading")}</Helper>
+                ) : (
+                  <>
+                    <FieldLabel>{t("settings.model.local.family")}</FieldLabel>
+                    <select
+                      value={familyId}
+                      onChange={(event) => selectCatalogFamily(event.target.value)}
+                      className="settings-select"
+                    >
+                      {!catalogFamilies.length && (
+                        <option value="">
+                          {t("settings.model.local.familyPlaceholder")}
+                        </option>
+                      )}
+                      {catalogFamilies.map((family) => (
+                        <option key={family.id} value={family.id}>
+                          {family.name} · {family.params}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="mt-3">
+                      <FieldLabel>{t("settings.model.local.quant")}</FieldLabel>
+                    </div>
+                    <select
+                      value={quantId}
+                      onChange={(event) => selectCatalogQuant(event.target.value)}
+                      className="settings-select"
+                      disabled={!selectedQuants.length}
+                    >
+                      {!selectedQuants.length && (
+                        <option value="">
+                          {t("settings.model.local.quantPlaceholder")}
+                        </option>
+                      )}
+                      {selectedQuants.map((quant) => (
+                        <option key={quant.id} value={quant.id}>
+                          {quant.quant} · {formatBytes(quant.size)} ·{" "}
+                          {selectedFamily
+                            ? t(QUANT_TIER_LABELS[quantTier(selectedFamily, quant)])
+                            : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+
+                {selectedFamily && selectedQuant && (
+                  <>
+                    <Helper className="mt-2">
+                      {[
+                        formatBytes(selectedQuant.size),
+                        t("settings.model.local.infoRam", {
+                          ram: selectedFamily.minRamGb,
+                        }),
+                        selectedFamily.contextLength
+                          ? t("settings.model.local.infoContext", {
+                              size: formatContextTokens(selectedFamily.contextLength),
+                            })
+                          : null,
+                        selectedFamily.vision
+                          ? t("settings.model.local.infoVision")
+                          : null,
+                        selectedFamily.multilingual
+                          ? t("settings.model.local.infoMultilingual")
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Helper>
+                    <Helper
+                      tone={
+                        activeDownload
+                          ? "muted"
+                          : selectedQuant.installed && selectedQuant.valid
+                            ? "success"
+                            : selectedQuant.installed || selectedQuant.partial
+                              ? "warning"
+                              : "muted"
+                      }
+                    >
+                      {activeDownload
+                        ? t("settings.model.local.statusDownloading", {
+                            percent: activeDownload.percent,
+                          })
+                        : selectedQuant.installed && selectedQuant.valid
+                          ? t("settings.model.local.statusDownloaded")
+                          : selectedQuant.installed
+                            ? t("settings.model.local.statusDamaged")
+                            : selectedQuant.partial
+                              ? t("settings.model.local.statusPartial")
+                              : t("settings.model.local.statusMissing")}
+                    </Helper>
+                    {runningDownload && (
+                      <Helper className="mt-1">
+                        {runningDownload.file} ·{" "}
+                        {t("settings.model.local.statusDownloading", {
+                          percent: runningDownload.percent,
+                        })}
+                      </Helper>
+                    )}
+                    {runningDownload && (
+                      <div className="settings-progress">
+                        <div
+                          className="settings-progress-fill"
+                          style={{ width: `${runningDownload.percent}%` }}
+                        />
+                      </div>
+                    )}
+                    <div className="settings-actions mt-3">
+                      {runningDownload ? (
+                        <Button onClick={() => void cancelSelectedDownload()}>
+                          {t("settings.model.local.cancelDownload")}
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="primary"
+                          disabled={selectedQuant.installed && selectedQuant.valid}
+                          onClick={() => void downloadSelectedModel()}
+                        >
+                          {t("settings.model.local.download")}
+                        </Button>
+                      )}
+                      {selectedQuant.installed && selectedQuant.valid && (
+                        <Button variant="primary" onClick={useSelectedModel}>
+                          {t("settings.model.local.use")}
+                        </Button>
+                      )}
+                      {(selectedQuant.installed || selectedQuant.partial) && (
+                        <Button
+                          disabled={Boolean(runningDownload)}
+                          onClick={() => void removeSelectedModel()}
+                        >
+                          {t("settings.model.local.delete")}
+                        </Button>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                <div className="settings-divider" />
+
+                <div className="settings-subhead">
+                  {t("settings.model.local.custom")}
+                </div>
                 <FieldLabel>{t("settings.model.local.gguf")}</FieldLabel>
                 <div className="settings-field-row">
                   <input
@@ -3175,32 +3596,124 @@ export default function Settings() {
                       : t("settings.model.local.fileMissing")}
                   </Helper>
                 )}
+                {ggufInfo && (
+                  <div className="settings-chips mt-2">
+                    <span className="settings-chip is-muted">
+                      {t("settings.model.local.chipArchitecture", {
+                        value: ggufInfo.architecture || "?",
+                      })}
+                    </span>
+                    {ggufInfo.quant && (
+                      <span className="settings-chip is-info">
+                        {t("settings.model.local.chipQuant", {
+                          value: ggufInfo.quant,
+                        })}
+                      </span>
+                    )}
+                    {ggufInfo.contextLength && (
+                      <span className="settings-chip">
+                        {t("settings.model.local.chipContext", {
+                          value: formatContextTokens(ggufInfo.contextLength),
+                        })}
+                      </span>
+                    )}
+                    {ggufInfo.hasVisionEncoder && (
+                      <span className="settings-chip is-success">
+                        {t("settings.model.local.chipVision")}
+                      </span>
+                    )}
+                    {(ggufInfo.splitCount ?? 0) > 1 && (
+                      <span className="settings-chip is-warning">
+                        {t("settings.model.local.chipSplit", {
+                          index: (ggufInfo.splitIndex ?? 0) + 1,
+                          count: ggufInfo.splitCount ?? 0,
+                        })}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {autoMmproj && autoMmproj !== settings.mmprojPath && (
+                  <>
+                    <Helper className="mt-2">
+                      {t("settings.model.local.mmprojFound", {
+                        file: autoMmproj.split(/[\\/]/).pop() ?? autoMmproj,
+                      })}
+                    </Helper>
+                    <div className="settings-actions mt-1">
+                      <Button
+                        onClick={() =>
+                          updateSettings({
+                            mmprojPath: autoMmproj,
+                            localVision: true,
+                          })
+                        }
+                      >
+                        {t("settings.model.local.mmprojUse")}
+                      </Button>
+                    </div>
+                  </>
+                )}
 
                 <div className="settings-divider" />
 
-                <FieldLabel>{t("settings.model.local.context")}</FieldLabel>
-                <select
-                  value={settings.contextSize}
-                  onChange={(event) =>
-                    updateSettings({ contextSize: Number(event.target.value) })
+                <div className="settings-subhead">
+                  {t("settings.model.local.runner")}
+                </div>
+                <Helper
+                  tone={
+                    llmRunner?.supported
+                      ? "success"
+                      : llmRunner?.exists
+                        ? "error"
+                        : "muted"
                   }
-                  className="settings-select"
                 >
-                  {CONTEXT_SIZES.map((size) => (
-                    <option key={size} value={size}>
-                      {t(
-                        size === 1
-                          ? "settings.model.local.contextOptionOne"
-                          : "settings.model.local.contextOption",
-                        { size: size.toLocaleString(locale) },
-                      )}
-                    </option>
-                  ))}
-                </select>
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.model.local.runnerPath")}</FieldLabel>
+                  {!llmRunner
+                    ? t("settings.model.local.catalogLoading")
+                    : !llmRunner.exists
+                      ? t("settings.model.local.runnerMissingStatus")
+                      : llmRunner.supported
+                        ? t("settings.model.local.runnerReady")
+                        : t("settings.model.local.runnerUnsupported")}
+                </Helper>
+                {llmRunner?.exists && (
+                  <Helper>
+                    {llmRunner.version}
+                    {llmRunner.build
+                      ? ` · ${t("settings.model.local.runnerBuild", {
+                          build: llmRunner.build,
+                        })}`
+                      : ""}
+                  </Helper>
+                )}
+                {llmRunner?.exists && (
+                  <Helper>
+                    {t("settings.model.local.runnerFlags", {
+                      flags: runnerFlags.length
+                        ? runnerFlags.join(", ")
+                        : t("settings.model.local.runnerFlagsNone"),
+                    })}
+                  </Helper>
+                )}
+                {platformIsWindows && (
+                  <div className="mt-3">
+                    <FieldLabel>{t("settings.model.local.runnerFlavor")}</FieldLabel>
+                    <Segmented
+                      values={RUNNER_FLAVORS}
+                      value={settings.runnerFlavor ?? "cpu"}
+                      labels={Object.fromEntries(
+                        RUNNER_FLAVORS.map((value) => [
+                          value,
+                          t(RUNNER_FLAVOR_LABELS[value]),
+                        ]),
+                      ) as Record<RunnerFlavor, string>}
+                      onChange={(runnerFlavor) => updateSettings({ runnerFlavor })}
+                    />
+                  </div>
+                )}
+                <div className="mt-3">
+                  <FieldLabel>{t("settings.model.local.runnerPath")}</FieldLabel>
+                </div>
                 <div className="settings-field-row">
                   <input
                     readOnly
@@ -3218,6 +3731,123 @@ export default function Settings() {
                       : t("settings.model.local.runnerMissing")}
                   </Helper>
                 )}
+                <div className="settings-actions mt-3">
+                  <Button
+                    variant="primary"
+                    disabled={runnerBusy}
+                    onClick={() => void installLlmRunner()}
+                  >
+                    {runnerBusy
+                      ? t("settings.model.local.runnerDownloading")
+                      : llmRunner?.exists
+                        ? t("settings.model.local.runnerReinstall")
+                        : t("settings.model.local.runnerInstall")}
+                  </Button>
+                </div>
+
+                <div className="settings-divider" />
+
+                <div className="settings-subhead">
+                  {t("settings.model.local.advanced")}
+                </div>
+                <FieldLabel>{t("settings.model.local.contextMode")}</FieldLabel>
+                <Segmented
+                  values={CONTEXT_MODES}
+                  value={settings.contextMode ?? "auto"}
+                  labels={Object.fromEntries(
+                    CONTEXT_MODES.map((value) => [
+                      value,
+                      t(CONTEXT_MODE_LABELS[value]),
+                    ]),
+                  ) as Record<ContextMode, string>}
+                  onChange={(contextMode) => updateSettings({ contextMode })}
+                />
+                {(settings.contextMode ?? "auto") === "auto" ? (
+                  <Helper className="mt-1">
+                    {t("settings.model.local.contextAutoHint")}
+                  </Helper>
+                ) : (
+                  <select
+                    value={settings.contextSize}
+                    onChange={(event) =>
+                      updateSettings({ contextSize: Number(event.target.value) })
+                    }
+                    className="settings-select mt-1"
+                  >
+                    {CONTEXT_SIZES.map((size) => (
+                      <option key={size} value={size}>
+                        {t(
+                          size === 1
+                            ? "settings.model.local.contextOptionOne"
+                            : "settings.model.local.contextOption",
+                          { size: size.toLocaleString(locale) },
+                        )}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <div className="mt-3">
+                  <FieldLabel>{t("settings.model.local.gpuLayers")}</FieldLabel>
+                  <input
+                    type="number"
+                    min={-1}
+                    max={999}
+                    value={settings.gpuLayers}
+                    onChange={(event) =>
+                      updateSettings({
+                        gpuLayers: clamp(Number(event.target.value) || 0, -1, 999),
+                      })
+                    }
+                    className="settings-input"
+                  />
+                </div>
+
+                <div className="mt-3">
+                  <FieldLabel>{t("settings.model.local.threads")}</FieldLabel>
+                  <input
+                    type="number"
+                    min={0}
+                    max={256}
+                    value={settings.threads}
+                    onChange={(event) =>
+                      updateSettings({
+                        threads: clamp(Number(event.target.value) || 0, 0, 256),
+                      })
+                    }
+                    className="settings-input"
+                  />
+                </div>
+
+                <div className="mt-3">
+                  <FieldLabel>{t("settings.model.local.chatTemplate")}</FieldLabel>
+                  <input
+                    value={settings.chatTemplate}
+                    placeholder={t("settings.model.local.chatTemplatePlaceholder")}
+                    onChange={(event) =>
+                      updateSettings({ chatTemplate: event.target.value })
+                    }
+                    className="settings-input"
+                  />
+                </div>
+
+                <div className="settings-divider" />
+
+                <FieldLabel>{t("settings.model.local.kvCache")}</FieldLabel>
+                <Segmented
+                  values={KV_CACHES}
+                  value={settings.kvCache}
+                  onChange={(kvCache) => updateSettings({ kvCache })}
+                />
+
+                <div className="settings-divider" />
+
+                <FieldLabel>{t("settings.model.local.reasoning")}</FieldLabel>
+                <Segmented
+                  values={REASONINGS}
+                  value={settings.reasoning}
+                  onChange={(reasoning) => updateSettings({ reasoning })}
+                />
 
                 <div className="settings-divider" />
 
@@ -3236,24 +3866,6 @@ export default function Settings() {
                     updateSettings({ port });
                   }}
                   className="settings-input"
-                />
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.model.local.kvCache")}</FieldLabel>
-                <Segmented
-                  values={KV_CACHES}
-                  value={settings.kvCache}
-                  onChange={(kvCache) => updateSettings({ kvCache })}
-                />
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.model.local.reasoning")}</FieldLabel>
-                <Segmented
-                  values={REASONINGS}
-                  value={settings.reasoning}
-                  onChange={(reasoning) => updateSettings({ reasoning })}
                 />
 
                 <div className="settings-divider" />
@@ -3286,7 +3898,11 @@ export default function Settings() {
                 <div className="settings-actions mt-4">
                   <Button
                     variant="primary"
-                    disabled={loading || !settings.ggufPath || !runnerExists}
+                    disabled={
+                      loading ||
+                      !settings.ggufPath ||
+                      !(runnerExists || llmRunner?.supported)
+                    }
                     onClick={() => void loadModel()}
                   >
                     {status.status === "loaded"
@@ -4494,10 +5110,10 @@ export default function Settings() {
 
                 <FieldLabel>{t("settings.speech.engine")}</FieldLabel>
                 <Segmented
-                  values={SPEECH_ENGINES.map((item) => item.value)}
-                  value={settings.speech.engine}
+                  values={visibleSpeechEngines.map((item) => item.value)}
+                  value={effectiveSpeechEngine}
                   labels={Object.fromEntries(
-                    SPEECH_ENGINES.map((item) => [
+                    visibleSpeechEngines.map((item) => [
                       item.value,
                       item.labelKey ? t(item.labelKey) : (item.label ?? item.value),
                     ]),
@@ -4509,6 +5125,11 @@ export default function Settings() {
                     ? t("settings.speech.engineHelperLocal")
                     : t("settings.speech.engineHelperWeb")}
                 </Helper>
+                {!localSpeechSupported && (
+                  <Helper tone="warning" className="mt-2">
+                    {t("settings.speech.engineLocalUnsupported")}
+                  </Helper>
+                )}
 
                 <div className="settings-divider" />
 

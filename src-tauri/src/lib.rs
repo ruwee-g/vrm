@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +46,11 @@ macro_rules! tr {
 }
 
 mod system_audio;
+mod catalog;
+mod model_download;
+mod gguf;
+mod platform;
+mod runner;
 
 const SETTINGS_FILE: &str = "settings.json";
 const CHARACTERS_FILE: &str = "characters.json";
@@ -66,14 +70,61 @@ const STT_DEBUG_FILE: &str = "speech-debug.log";
 const STT_PID_FILE: &str = "stt_process.json";
 const TTS_LOG_FILE: &str = "chatterbox-tts.log";
 const TTS_PID_FILE: &str = "tts_process.json";
-const TTS_RUNNER_RELEASE: &str = "b12774";
-const TTS_RUNNER_ARCHIVE: &str = "llama-b12774-bin-macos-arm64.tar.gz";
-const TTS_RUNNER_ARCHIVE_SIZE: u64 = 16_889_601;
-const TTS_RUNNER_ARCHIVE_SHA256: &str =
-    "70311c4751ed3221e63f47769327dd088d7400f76dcfb81c66ec843db165814d";
-const TTS_RUNNER_DIR: &str = "llama-b12774";
-const TTS_RUNNER_BINARY: &str = "llama-server";
-const MIN_TTS_RUNNER_BUILD: u64 = 12774;
+const LLM_RUNNER_RELEASE: &str = "b12774";
+const LLM_RUNNER_DIR: &str = "llama-b12774";
+const MIN_LLM_RUNNER_BUILD: u64 = 12774;
+
+/// Official llama.cpp release archive for one platform / accelerator combo.
+struct RunnerAsset {
+    archive: &'static str,
+    size: u64,
+    sha256: &'static str,
+}
+
+fn runner_binary_name() -> &'static str {
+    if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    }
+}
+
+fn runner_asset(flavor: RunnerFlavor) -> Result<RunnerAsset, String> {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return Ok(RunnerAsset {
+            archive: "llama-b12774-bin-macos-arm64.tar.gz",
+            size: 16_889_601,
+            sha256: "70311c4751ed3221e63f47769327dd088d7400f76dcfb81c66ec843db165814d",
+        });
+    }
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        return Ok(RunnerAsset {
+            archive: "llama-b12774-bin-macos-x64.tar.gz",
+            size: 12_619_002,
+            sha256: "0368e3dbdae70065a928c130aa235efc84090bb7817c3267998f00df4e6ed862",
+        });
+    }
+    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        return Ok(match flavor {
+            RunnerFlavor::Cpu => RunnerAsset {
+                archive: "llama-b12774-bin-win-cpu-x64.zip",
+                size: 25_288_075,
+                sha256: "44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836",
+            },
+            RunnerFlavor::Cuda => RunnerAsset {
+                archive: "llama-b12774-bin-win-cuda-12.4-x64.zip",
+                size: 357_985_904,
+                sha256: "7c2f8e99f7ffe244e5cba92e6c2b65f1d04fbabe8d4eb304d3fa200778ccf8f3",
+            },
+        });
+    }
+    Err(tr!(
+        "Automatic llama-server installation is not available on this platform yet. Choose the binary manually.",
+        "Автоматическая установка llama-server для этой платформы пока недоступна. Выберите бинарник вручную."
+    ))
+}
+
+const MIN_TTS_RUNNER_BUILD: u64 = MIN_LLM_RUNNER_BUILD;
 const DEFAULT_TTS_PORT: u16 = 8083;
 const IS_PRERELEASE: bool = cfg!(feature = "prerelease");
 const DEFAULT_MODEL_ID: &str = if IS_PRERELEASE {
@@ -124,6 +175,32 @@ enum Reasoning {
 impl Default for Reasoning {
     fn default() -> Self {
         Self::Off
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum ContextMode {
+    Auto,
+    Manual,
+}
+
+impl Default for ContextMode {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum RunnerFlavor {
+    Cpu,
+    Cuda,
+}
+
+impl Default for RunnerFlavor {
+    fn default() -> Self {
+        Self::Cpu
     }
 }
 
@@ -494,6 +571,16 @@ struct AppSettings {
     kv_cache: KvCache,
     #[serde(default)]
     reasoning: Reasoning,
+    #[serde(default)]
+    context_mode: ContextMode,
+    #[serde(default = "default_gpu_layers")]
+    gpu_layers: i32,
+    #[serde(default)]
+    threads: u32,
+    #[serde(default)]
+    chat_template: String,
+    #[serde(default)]
+    runner_flavor: RunnerFlavor,
     active_character_id: String,
     #[serde(default = "default_window_height")]
     window_height: u16,
@@ -553,6 +640,10 @@ fn default_port() -> u16 {
     DEFAULT_PORT
 }
 
+fn default_gpu_layers() -> i32 {
+    99
+}
+
 fn default_window_height() -> u16 {
     DEFAULT_WINDOW_HEIGHT
 }
@@ -581,6 +672,11 @@ impl Default for AppSettings {
             port: default_port(),
             kv_cache: KvCache::default(),
             reasoning: Reasoning::default(),
+            context_mode: ContextMode::default(),
+            gpu_layers: default_gpu_layers(),
+            threads: 0,
+            chat_template: String::new(),
+            runner_flavor: RunnerFlavor::default(),
             active_character_id: DEFAULT_CHARACTER_ID.to_string(),
             window_height: DEFAULT_WINDOW_HEIGHT,
             chat_width: DEFAULT_CHAT_WIDTH,
@@ -1297,30 +1393,74 @@ fn capture_screen() -> Result<String, String> {
         .unwrap_or_default()
         .as_millis();
     let tmp = std::env::temp_dir().join(format!("vrm-screen-{}-{stamp}.png", std::process::id()));
+
+    #[cfg(target_os = "macos")]
     let output = Command::new("/usr/sbin/screencapture")
         .arg("-x")
         .arg("-t")
         .arg("png")
         .arg(&tmp)
-        .output()
-        .map_err(|error| tr!("Couldn't take a screenshot: {error}", "Не удалось сделать снимок экрана: {error}"))?;
-    if !output.status.success() {
+        .output();
+
+    #[cfg(windows)]
+    let output = {
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+             $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
+             $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height; \
+             $graphics = [System.Drawing.Graphics]::FromImage($bmp); \
+             $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size); \
+             $bmp.Save('{}', [System.Drawing.Imaging.ImageFormat]::Png); \
+             $graphics.Dispose(); $bmp.Dispose()",
+            tmp.to_string_lossy().replace('\'', "''")
+        );
+        let mut command = Command::new("powershell");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ]);
+        platform::hide_console(&mut command);
+        command.output()
+    };
+
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    return Err(tr!(
+        "Screenshots aren't supported on this platform yet",
+        "Снимки экрана пока не поддерживаются на этой платформе"
+    ));
+
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let output = output.map_err(|error| {
+            tr!(
+                "Couldn't take a screenshot: {error}",
+                "Не удалось сделать снимок экрана: {error}"
+            )
+        })?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&tmp);
+            let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(tr!(
+                "Couldn't take a screenshot: {}",
+                "Не удалось сделать снимок экрана: {}",
+                if detail.is_empty() {
+                    output.status.to_string()
+                } else {
+                    detail
+                }
+            ));
+        }
+        let bytes = fs::read(&tmp).map_err(|error| error.to_string())?;
         let _ = fs::remove_file(&tmp);
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(tr!("Couldn't take a screenshot: {}", "Не удалось сделать снимок экрана: {}",
-            if detail.is_empty() {
-                output.status.to_string()
-            } else {
-                detail
-            }
-        ));
+        Ok(format!(
+            "data:image/png;base64,{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+        ))
     }
-    let bytes = fs::read(&tmp).map_err(|error| error.to_string())?;
-    let _ = fs::remove_file(&tmp);
-    Ok(format!(
-        "data:image/png;base64,{}",
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
-    ))
 }
 
 #[tauri::command]
@@ -2186,12 +2326,270 @@ fn write_character_backgrounds(
 
 #[tauri::command]
 fn validate_gguf(path: String) -> bool {
-    Path::new(&path).is_file()
+    gguf::inspect_gguf(Path::new(&path)).is_ok()
 }
 
 #[tauri::command]
 fn validate_runner(path: String) -> bool {
-    Path::new(&path).is_file()
+    runner::probe_runner_cached(Path::new(&path)).supported
+}
+
+#[tauri::command]
+fn inspect_gguf(path: String) -> Result<gguf::GgufInfo, String> {
+    gguf::inspect_gguf(Path::new(&path))
+}
+
+#[tauri::command]
+fn runner_info(path: String) -> runner::RunnerInfo {
+    runner::probe_runner_cached(Path::new(&path))
+}
+
+#[tauri::command]
+fn platform_info() -> platform::PlatformInfo {
+    platform::platform_info()
+}
+
+fn llm_runners_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(data_dir(app)?.join("runners"))
+}
+
+fn llm_runner_binary_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(llm_runners_dir(app)?
+        .join(LLM_RUNNER_DIR)
+        .join(runner_binary_name()))
+}
+
+fn llm_runner_display_path(app: &AppHandle, settings: &AppSettings) -> Result<PathBuf, String> {
+    if !settings.runner_path.trim().is_empty() {
+        Ok(PathBuf::from(&settings.runner_path))
+    } else {
+        llm_runner_binary_path(app)
+    }
+}
+
+/// Look for `mmproj*.gguf` next to a model so vision models work without a
+/// second manual file pick.
+#[tauri::command]
+fn find_mmproj(path: String) -> Option<String> {
+    let model = Path::new(&path);
+    let dir = model.parent()?;
+    let mut candidates: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(|entry| entry.ok().map(|item| item.path()))
+        .filter(|candidate| {
+            let name = candidate
+                .file_name()
+                .map(|value| value.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            name.starts_with("mmproj") && name.ends_with(".gguf")
+        })
+        .collect();
+    candidates.sort();
+    candidates
+        .first()
+        .map(|candidate| candidate.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn llm_runner_info(app: AppHandle) -> Result<runner::RunnerInfo, String> {
+    let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
+    Ok(runner::probe_runner_cached(&llm_runner_display_path(
+        &app, &settings,
+    )?))
+}
+
+#[tauri::command]
+async fn download_llm_runner(
+    app: AppHandle,
+    state: State<'_, Mutex<ModelProcess>>,
+) -> Result<runner::RunnerInfo, String> {
+    model_download::begin_download()?;
+    let result: Result<runner::RunnerInfo, String> = async {
+        kill_model_child(&app, state.inner())?;
+        let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
+        let asset = runner_asset(settings.runner_flavor)?;
+        let runners = llm_runners_dir(&app)?;
+        let url = format!(
+            "https://github.com/ggml-org/llama.cpp/releases/download/{release}/{archive}",
+            release = LLM_RUNNER_RELEASE,
+            archive = asset.archive
+        );
+        let archive = model_download::download_file(
+            &app,
+            "runner",
+            "runner",
+            "runner",
+            &url,
+            &runners,
+            asset.size,
+            asset.sha256,
+        )
+        .await?;
+
+        let install_dir = runners.join(LLM_RUNNER_DIR);
+        if install_dir.exists() {
+            fs::remove_dir_all(&install_dir).map_err(|error| error.to_string())?;
+        }
+        if let Err(error) = platform::unpack_runner(&archive, &runners, LLM_RUNNER_DIR) {
+            let _ = fs::remove_file(&archive);
+            return Err(error);
+        }
+
+        let binary = llm_runner_binary_path(&app)?;
+        if !binary.is_file() {
+            let _ = fs::remove_file(&archive);
+            return Err(tr!(
+                "llama-server was not found in the archive",
+                "В архиве не найден llama-server"
+            ));
+        }
+        platform::make_executable(&binary)?;
+        #[cfg(target_os = "macos")]
+        {
+            let _ = Command::new("/usr/bin/xattr")
+                .arg("-d")
+                .arg("-r")
+                .arg("com.apple.quarantine")
+                .arg(&install_dir)
+                .output();
+        }
+
+        let info = runner::probe_runner_cached(&binary);
+        let _ = fs::remove_file(&archive);
+        if !info.supported {
+            return Err(tr!(
+                "The downloaded runner is not suitable: {}",
+                "Скачанный раннер не подходит: {}",
+                info.message
+            ));
+        }
+
+        let mut settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
+        settings.runner_path = binary.to_string_lossy().to_string();
+        write_settings(app.clone(), settings)?;
+        Ok(info)
+    }
+    .await;
+
+    model_download::finish_download();
+    result
+}
+
+fn catalog_models_root(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(catalog::models_root(&data_dir(app)?))
+}
+
+#[tauri::command]
+fn list_recommended_models(app: AppHandle) -> Result<catalog::RecommendedModels, String> {
+    catalog::recommended_models(&catalog_models_root(&app)?)
+}
+
+#[tauri::command]
+async fn download_recommended_model(
+    app: AppHandle,
+    family_id: String,
+    quant_id: String,
+) -> Result<catalog::RecommendedModels, String> {
+    let (family, file) = catalog::find_quant(&family_id, &quant_id).ok_or_else(|| {
+        tr!(
+            "The selected model is not in the catalog",
+            "Выбранной модели нет в каталоге"
+        )
+    })?;
+    let root = catalog_models_root(&app)?;
+    let dir = catalog::family_dir(&root, &family.id);
+    model_download::begin_download()?;
+
+    let result: Result<(), String> = async {
+        let url = model_download::hf_url(&family.repo, &family.revision, &file.file);
+        model_download::download_file(
+            &app,
+            &family.id,
+            &file.file,
+            "model",
+            &url,
+            &dir,
+            file.size,
+            &file.sha256,
+        )
+        .await?;
+
+        if let Some(mmproj) = &family.mmproj {
+            let url = model_download::hf_url(&family.repo, &family.revision, &mmproj.file);
+            model_download::download_file(
+                &app,
+                &family.id,
+                &mmproj.file,
+                "mmproj",
+                &url,
+                &dir,
+                mmproj.size,
+                &mmproj.sha256,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+    .await;
+
+    model_download::finish_download();
+    result?;
+    catalog::recommended_models(&root)
+}
+
+#[tauri::command]
+fn cancel_model_download() -> Result<(), String> {
+    model_download::request_cancel()
+}
+
+#[tauri::command]
+fn delete_recommended_model(
+    app: AppHandle,
+    family_id: String,
+    quant_id: String,
+) -> Result<catalog::RecommendedModels, String> {
+    let root = catalog_models_root(&app)?;
+    let family = catalog::family_by_id(&family_id).ok_or_else(|| {
+        tr!(
+            "The selected model is not in the catalog",
+            "Выбранной модели нет в каталоге"
+        )
+    })?;
+    let file = family
+        .files
+        .iter()
+        .find(|file| file.id == quant_id)
+        .ok_or_else(|| {
+            tr!(
+                "The selected quant is not in the catalog",
+                "Выбранного кванта нет в каталоге"
+            )
+        })?;
+    let dir = catalog::family_dir(&root, &family_id);
+    for path in [
+        dir.join(&file.file),
+        dir.join(format!("{}.part", file.file)),
+    ] {
+        if path.exists() {
+            fs::remove_file(&path).map_err(|error| error.to_string())?;
+        }
+    }
+    let any_installed = family
+        .files
+        .iter()
+        .any(|quant| dir.join(&quant.file).is_file());
+    if !any_installed {
+        if let Some(mmproj) = &family.mmproj {
+            for path in [
+                dir.join(&mmproj.file),
+                dir.join(format!("{}.part", mmproj.file)),
+            ] {
+                let _ = fs::remove_file(path);
+            }
+        }
+        let _ = fs::remove_dir(&dir);
+    }
+    catalog::recommended_models(&root)
 }
 
 fn log_tail(path: &Path) -> String {
@@ -2246,19 +2644,7 @@ fn port_open(port: u16) -> bool {
 }
 
 fn process_command(pid: u32) -> Option<String> {
-    let output = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "command="])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let command = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if command.is_empty() {
-        None
-    } else {
-        Some(command)
-    }
+    platform::process_command(pid)
 }
 
 fn process_matches(pid: u32, marker: &str) -> bool {
@@ -2276,11 +2662,7 @@ fn is_crispasr_process(pid: u32) -> bool {
 }
 
 fn terminate_pid(pid: u32, force: bool) {
-    let mut command = Command::new("kill");
-    if force {
-        command.arg("-9");
-    }
-    let _ = command.arg(pid.to_string()).output();
+    platform::kill_pid(pid, force);
 }
 
 fn wait_pid_exit_matching(pid: u32, marker: &str, timeout: Duration) -> bool {
@@ -2299,21 +2681,7 @@ fn wait_pid_exit(pid: u32, timeout: Duration) -> bool {
 }
 
 fn listener_pid_matching(port: u16, marker: &str) -> Option<u32> {
-    let output = Command::new("lsof")
-        .args(["-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        if let Ok(pid) = line.trim().parse::<u32>() {
-            if process_matches(pid, marker) {
-                return Some(pid);
-            }
-        }
-    }
-    None
+    platform::listener_pid(port, marker)
 }
 
 fn llama_listener_pid(port: u16) -> Option<u32> {
@@ -2375,6 +2743,134 @@ fn kill_model_child(app: &AppHandle, state: &Mutex<ModelProcess>) -> Result<(), 
     Ok(())
 }
 
+fn spawn_llama(
+    runner: &Path,
+    args: &[String],
+    log_path: &Path,
+    append: bool,
+) -> Result<Child, String> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).write(true);
+    if append {
+        options.append(true);
+    } else {
+        options.truncate(true);
+    }
+    let mut stdout = options.open(log_path).map_err(|error| error.to_string())?;
+    if append {
+        let _ = writeln!(stdout, "\n--- safe retry ---\n");
+    }
+    let stderr = stdout.try_clone().map_err(|error| error.to_string())?;
+    let mut command = Command::new(runner);
+    command
+        .current_dir(runner.parent().unwrap_or_else(|| Path::new(".")))
+        .args(args)
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(stderr));
+    platform::hide_console(&mut command);
+    command.spawn().map_err(|error| {
+        tr!(
+            "Couldn't start llama-server: {error}",
+            "Не удалось запустить llama-server: {error}"
+        )
+    })
+}
+
+fn wait_for_model(
+    state: &Mutex<ModelProcess>,
+    port: u16,
+    log_path: &Path,
+    deadline: Instant,
+) -> Result<(), String> {
+    loop {
+        {
+            let mut process = state.lock().map_err(|error| error.to_string())?;
+            match process.child.as_mut() {
+                Some(child) => {
+                    if let Ok(Some(code)) = child.try_wait() {
+                        process.child = None;
+                        return Err(tr!(
+                            "Process exited ({code}). {}",
+                            "Процесс завершился ({code}). {}",
+                            log_tail(log_path)
+                        ));
+                    }
+                }
+                None => {
+                    return Err(tr!(
+                        "The model process stopped",
+                        "Процесс модели остановился"
+                    ));
+                }
+            }
+        }
+
+        if runner::health_ok(port) {
+            if runner::smoke_ok(port) {
+                return Ok(());
+            }
+            return Err(tr!(
+                "The model loaded but did not answer a test request. {}",
+                "Модель загрузилась, но не ответила на тестовый запрос. {}",
+                log_tail(log_path)
+            ));
+        }
+
+        if Instant::now() >= deadline {
+            return Err(tr!(
+                "Load timeout. {}",
+                "Таймаут загрузки. {}",
+                log_tail(log_path)
+            ));
+        }
+
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn split_warning(info: &gguf::GgufInfo) -> Option<String> {
+    let count = info.split_count?;
+    let index = info.split_index?;
+    if index != 0 {
+        return Some(tr!(
+            "This is shard {} of {}. Select the first shard so every part can be found.",
+            "Это часть {} из {}. Выберите первую часть, чтобы остальные были найдены.",
+            index + 1,
+            count
+        ));
+    }
+    let path = Path::new(&info.path);
+    let stem = path.file_stem()?.to_string_lossy().to_string();
+    let prefix = stem
+        .rsplit_once("-of-")
+        .map(|(head, _)| head.rsplit_once('-').map(|(prefix, _)| prefix).unwrap_or(head))
+        .unwrap_or(stem.as_str());
+    let suffix = format!("-of-{count:05}.gguf");
+    let found = path
+        .parent()
+        .and_then(|dir| fs::read_dir(dir).ok())
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    name.starts_with(prefix) && name.ends_with(&suffix)
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    if found < count as usize {
+        Some(tr!(
+            "{} of {} shards were found next to the model. Download the missing parts.",
+            "Рядом с моделью найдено {} из {} частей. Скачайте недостающие.",
+            found,
+            count
+        ))
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 fn start_model(
     app: AppHandle,
@@ -2384,11 +2880,39 @@ fn start_model(
     if settings.gguf_path.is_empty() {
         return Err(tr!("Select a GGUF file", "Выберите файл GGUF"));
     }
-    if !Path::new(&settings.gguf_path).is_file() {
+    let gguf_path = PathBuf::from(&settings.gguf_path);
+    if !gguf_path.is_file() {
         return Err(tr!("GGUF file not found", "Файл GGUF не найден"));
     }
-    if !Path::new(&settings.runner_path).is_file() {
-        return Err(tr!("llama-server not found", "llama-server не найден"));
+    let gguf_info = match gguf::inspect_gguf(&gguf_path) {
+        Ok(info) => info,
+        Err(error) => {
+            set_model_status(state.inner(), "error", error.clone()).ok();
+            return Err(error);
+        }
+    };
+    let runner_path = if settings.runner_path.trim().is_empty() {
+        llm_runner_binary_path(&app)?
+    } else {
+        PathBuf::from(&settings.runner_path)
+    };
+    if !runner_path.is_file() {
+        let message = tr!(
+            "llama-server not found. Install the runner or choose the binary manually.",
+            "llama-server не найден. Установите раннер или выберите бинарник вручную."
+        );
+        set_model_status(state.inner(), "error", message.clone()).ok();
+        return Err(message);
+    }
+    let runner_info = runner::probe_runner_cached(&runner_path);
+    if !runner_info.supported {
+        let message = tr!(
+            "The selected runner is not usable: {}",
+            "Выбранный раннер не подходит: {}",
+            runner_info.message
+        );
+        set_model_status(state.inner(), "error", message.clone()).ok();
+        return Err(message);
     }
     if settings.port == 0 {
         return Err(tr!("Enter a valid port", "Укажите корректный порт"));
@@ -2402,73 +2926,47 @@ fn start_model(
         }
     }
 
+    let warning = split_warning(&gguf_info);
     kill_model_child(&app, state.inner())?;
     set_model_status(state.inner(), "loading", tr!("Loading model…", "Загрузка модели…"))?;
 
-    let runner = PathBuf::from(&settings.runner_path);
-    let working_dir = runner.parent().unwrap_or_else(|| Path::new("."));
+    let config = runner::LaunchConfig {
+        gguf_path: settings.gguf_path.clone(),
+        mmproj_path: settings.mmproj_path.clone(),
+        local_vision: settings.local_vision,
+        port: settings.port,
+        context_size: settings.context_size,
+        context_mode: match settings.context_mode {
+            ContextMode::Auto => runner::ContextMode::Auto,
+            ContextMode::Manual => runner::ContextMode::Manual,
+        },
+        kv_cache: match settings.kv_cache {
+            KvCache::F16 => runner::KvCacheMode::F16,
+            KvCache::Q8_0 => runner::KvCacheMode::Q8_0,
+        },
+        reasoning: match settings.reasoning {
+            Reasoning::Off => runner::ReasoningMode::Off,
+            Reasoning::Low => runner::ReasoningMode::Low,
+            Reasoning::Medium => runner::ReasoningMode::Medium,
+            Reasoning::High => runner::ReasoningMode::High,
+        },
+        gpu_layers: settings.gpu_layers,
+        threads: settings.threads,
+        chat_template: settings.chat_template.clone(),
+    };
+
     let log_path = json_path(&app, MODEL_LOG_FILE)?;
-    let stdout = fs::File::create(&log_path).map_err(|error| error.to_string())?;
-    let stderr = stdout.try_clone().map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(180);
 
-    let mut command = Command::new(&runner);
-    command
-        .current_dir(working_dir)
-        .arg("-m")
-        .arg(&settings.gguf_path);
-    if settings.local_vision {
-        command.arg("--mmproj").arg(&settings.mmproj_path);
-    }
-    command
-        .arg("--host")
-        .arg("127.0.0.1")
-        .arg("--port")
-        .arg(settings.port.to_string())
-        .arg("-ngl")
-        .arg("99")
-        .arg("-fa")
-        .arg("on")
-        .arg("-c")
-        .arg(settings.context_size.to_string())
-        .arg("--jinja")
-        .arg("--no-repack")
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr));
-
-    match settings.kv_cache {
-        KvCache::F16 => {}
-        KvCache::Q8_0 => {
-            command.arg("-ctk").arg("q8_0").arg("-ctv").arg("q8_0");
-        }
-    }
-
-    match settings.reasoning {
-        Reasoning::Off => {
-            command.arg("--reasoning").arg("off");
-        }
-        Reasoning::Low | Reasoning::Medium | Reasoning::High => {
-            let effort = match settings.reasoning {
-                Reasoning::Low => "low",
-                Reasoning::Medium => "medium",
-                Reasoning::High => "high",
-                Reasoning::Off => "off",
-            };
-            command
-                .arg("--reasoning")
-                .arg("on")
-                .arg("--reasoning-effort")
-                .arg(effort);
-        }
-    }
-
-    let child = command.spawn().map_err(|error| {
-        set_model_status(
-            state.inner(),
-            "error",
-            tr!("Couldn't start llama-server: {error}", "Не удалось запустить llama-server: {error}"),
-        )
-        .ok();
-        tr!("Couldn't start llama-server: {error}", "Не удалось запустить llama-server: {error}")
+    let plan = runner::build_model_args(
+        &config,
+        Some(&gguf_info),
+        &runner_info.flags,
+        runner::LaunchMode::Normal,
+    );
+    let child = spawn_llama(&runner_path, &plan.args, &log_path, false).map_err(|error| {
+        set_model_status(state.inner(), "error", error.clone()).ok();
+        error
     })?;
     let pid = child.id();
     {
@@ -2485,36 +2983,93 @@ fn start_model(
     )
     .ok();
 
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        {
-            let mut process = state.lock().map_err(|error| error.to_string())?;
-            if let Some(child) = process.child.as_mut() {
-                if let Ok(Some(code)) = child.try_wait() {
-                    process.child = None;
-                    process.status = "error".to_string();
-                    process.message = tr!("Process exited ({code}). {}", "Процесс завершился ({code}). {}", log_tail(&log_path));
-                    remove_model_pid(&app);
-                    return Ok(process.status());
-                }
-            }
-        }
+    let first_result = wait_for_model(state.inner(), settings.port, &log_path, deadline);
+    if let Ok(()) = first_result {
+        let message = plan
+            .warning
+            .clone()
+            .or(warning.clone())
+            .unwrap_or_else(|| {
+                tr!(
+                    "Model loaded on port {} (context {})",
+                    "Модель загружена на порту {} (контекст {})",
+                    settings.port,
+                    plan.context_size
+                )
+            });
+        set_model_status(state.inner(), "loaded", message.clone())?;
+        return Ok(ModelStatus {
+            status: "loaded".to_string(),
+            message,
+        });
+    }
+    kill_model_child(&app, state.inner())?;
+    set_model_status(
+        state.inner(),
+        "loading",
+        tr!("Retrying in safe mode…", "Повтор в безопасном режиме…"),
+    )?;
 
-        if TcpStream::connect(("127.0.0.1", settings.port)).is_ok() {
-            let mut process = state.lock().map_err(|error| error.to_string())?;
-            process.status = "loaded".to_string();
-            process.message = tr!("Model loaded on port {}", "Модель загружена на порту {}", settings.port);
-            return Ok(process.status());
-        }
+    let safe_plan = runner::build_model_args(
+        &config,
+        Some(&gguf_info),
+        &runner_info.flags,
+        runner::LaunchMode::Safe,
+    );
+    let child = spawn_llama(&runner_path, &safe_plan.args, &log_path, true).map_err(|error| {
+        set_model_status(state.inner(), "error", error.clone()).ok();
+        error
+    })?;
+    let pid = child.id();
+    {
+        let mut process = state.lock().map_err(|error| error.to_string())?;
+        process.child = Some(child);
+    }
+    write_json(
+        &app,
+        MODEL_PID_FILE,
+        &ModelPid {
+            pid,
+            port: settings.port,
+        },
+    )
+    .ok();
 
-        if Instant::now() >= deadline {
-            let mut process = state.lock().map_err(|error| error.to_string())?;
-            process.status = "error".to_string();
-            process.message = tr!("Load timeout. {}", "Таймаут загрузки. {}", log_tail(&log_path));
-            return Ok(process.status());
+    let deadline = Instant::now() + Duration::from_secs(180);
+    match wait_for_model(state.inner(), settings.port, &log_path, deadline) {
+        Ok(()) => {
+            let message = tr!(
+                "Model loaded in safe mode on port {} (context {}). {}",
+                "Модель загружена в безопасном режиме на порту {} (контекст {}). {}",
+                settings.port,
+                safe_plan.context_size,
+                warning.clone().unwrap_or_default()
+            );
+            set_model_status(state.inner(), "loaded", message.clone())?;
+            Ok(ModelStatus {
+                status: "loaded".to_string(),
+                message,
+            })
         }
-
-        thread::sleep(Duration::from_millis(250));
+        Err(error) => {
+            kill_model_child(&app, state.inner())?;
+            let hint = runner::hint_for_log(&log_tail(&log_path));
+            let message = match hint {
+                Some(hint) => tr!(
+                    "The model didn't start. {hint} ({error})",
+                    "Модель не запустилась. {hint} ({error})"
+                ),
+                None => tr!(
+                    "The model didn't start. {error}",
+                    "Модель не запустилась. {error}"
+                ),
+            };
+            set_model_status(state.inner(), "error", message.clone())?;
+            Ok(ModelStatus {
+                status: "error".to_string(),
+                message,
+            })
+        }
     }
 }
 
@@ -2696,6 +3251,13 @@ fn speech_model_info(app: AppHandle, quant: SpeechQuant) -> Result<SpeechModelIn
 
 #[tauri::command]
 fn speech_runtime_info(app: AppHandle) -> Result<SpeechRuntimeInfo, String> {
+    if !cfg!(target_os = "macos") {
+        return Ok(SpeechRuntimeInfo {
+            available: false,
+            binary_path: String::new(),
+            version: CRISPASR_VERSION,
+        });
+    }
     let dir = crispasr_runtime_dir(&app)?;
     Ok(SpeechRuntimeInfo {
         available: dir.join("crispasr").is_file() && dir.join("libc2pa_c.dylib").is_file(),
@@ -2848,6 +3410,12 @@ fn stt_start(
     app: AppHandle,
     state: State<'_, Mutex<SttProcess>>,
 ) -> Result<ModelStatus, String> {
+    if !cfg!(target_os = "macos") {
+        return Err(tr!(
+            "Local speech recognition isn't available on this platform yet",
+            "Локальное распознавание речи пока недоступно на этой платформе"
+        ));
+    }
     let settings = read_json::<AppSettings>(&app, SETTINGS_FILE, AppSettings::default())?;
     let port = settings.speech.stt_port;
     let model_path = speech_model_path(&app, settings.speech.local_quant)?;
@@ -2895,7 +3463,8 @@ fn stt_start(
     let stderr = stdout.try_clone().map_err(|error| error.to_string())?;
     let language = speech_language(&settings.speech.language);
 
-    let child = Command::new(&binary)
+    let mut command = Command::new(&binary);
+    command
         .current_dir(&runtime_dir)
         .env("DYLD_LIBRARY_PATH", &runtime_dir)
         .arg("--server")
@@ -2910,7 +3479,9 @@ fn stt_start(
         .arg("-l")
         .arg(&language)
         .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr))
+        .stderr(Stdio::from(stderr));
+    platform::hide_console(&mut command);
+    let child = command
         .spawn()
         .map_err(|error| {
             set_stt_status(
@@ -3073,11 +3644,11 @@ fn tts_runners_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn tts_runner_install_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(tts_runners_dir(app)?.join(TTS_RUNNER_DIR))
+    Ok(tts_runners_dir(app)?.join(LLM_RUNNER_DIR))
 }
 
 fn tts_runner_binary_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(tts_runner_install_dir(app)?.join(TTS_RUNNER_BINARY))
+    Ok(tts_runner_install_dir(app)?.join(runner_binary_name()))
 }
 
 fn tts_runner_display_path(app: &AppHandle, settings: &AppSettings) -> Result<PathBuf, String> {
@@ -3467,18 +4038,20 @@ async fn download_tts_runner(
 
     let result: Result<TtsRunnerInfo, String> = async {
         kill_tts_child(&app, state.inner())?;
+        let asset = runner_asset(RunnerFlavor::Cpu)?;
         let runners_dir = tts_runners_dir(&app)?;
         let url = format!(
-            "https://github.com/ggml-org/llama.cpp/releases/download/{}/{TTS_RUNNER_ARCHIVE}",
-            TTS_RUNNER_RELEASE
+            "https://github.com/ggml-org/llama.cpp/releases/download/{release}/{archive}",
+            release = LLM_RUNNER_RELEASE,
+            archive = asset.archive
         );
         let archive = download_tts_file(
             &app,
             "runner",
             &runners_dir,
-            TTS_RUNNER_ARCHIVE,
-            TTS_RUNNER_ARCHIVE_SIZE,
-            TTS_RUNNER_ARCHIVE_SHA256,
+            asset.archive,
+            asset.size,
+            asset.sha256,
             "runner",
             &url,
         )
@@ -3488,18 +4061,11 @@ async fn download_tts_runner(
         if install_dir.exists() {
             fs::remove_dir_all(&install_dir).map_err(|error| error.to_string())?;
         }
-        let output = Command::new("/usr/bin/tar")
-            .arg("-xzf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&runners_dir)
-            .arg(TTS_RUNNER_DIR)
-            .output()
-            .map_err(|error| tr!("Couldn't unpack the runner: {error}", "Не удалось распаковать раннер: {error}"))?;
-        if !output.status.success() {
+        if let Err(error) = crate::platform::unpack_runner(&archive, &runners_dir, LLM_RUNNER_DIR) {
             let _ = fs::remove_file(&archive);
-            return Err(tr!("Couldn't unpack the runner: {}", "Не удалось распаковать раннер: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
+            return Err(tr!(
+                "Couldn't unpack the runner: {error}",
+                "Не удалось распаковать раннер: {error}"
             ));
         }
 
@@ -3508,17 +4074,16 @@ async fn download_tts_runner(
             let _ = fs::remove_file(&archive);
             return Err(tr!("llama-server was not found in the archive", "В архиве не найден llama-server"));
         }
-        let mut permissions = fs::metadata(&binary)
-            .map_err(|error| error.to_string())?
-            .permissions();
-        permissions.set_mode(permissions.mode() | 0o755);
-        fs::set_permissions(&binary, permissions).map_err(|error| error.to_string())?;
-        let _ = Command::new("/usr/bin/xattr")
-            .arg("-d")
-            .arg("-r")
-            .arg("com.apple.quarantine")
-            .arg(&install_dir)
-            .output();
+        crate::platform::make_executable(&binary)?;
+        #[cfg(target_os = "macos")]
+        {
+            let _ = Command::new("/usr/bin/xattr")
+                .arg("-d")
+                .arg("-r")
+                .arg("com.apple.quarantine")
+                .arg(&install_dir)
+                .output();
+        }
 
         let info = build_tts_runner_info(binary.clone());
         let _ = fs::remove_file(&archive);
@@ -3536,8 +4101,8 @@ async fn download_tts_runner(
             &app,
             "runner",
             "runner",
-            TTS_RUNNER_ARCHIVE_SIZE,
-            TTS_RUNNER_ARCHIVE_SIZE,
+            asset.size,
+            asset.size,
             true,
             false,
         );
@@ -3559,10 +4124,10 @@ fn delete_tts_runner(
         return Err(tr!("Cancel the TTS download first", "Сначала отмените загрузку TTS"));
     }
     kill_tts_child(&app, state.inner())?;
-    if let Ok(dir) = tts_runners_dir(&app) {
+    if let (Ok(dir), Ok(asset)) = (tts_runners_dir(&app), runner_asset(RunnerFlavor::Cpu)) {
         for path in [
-            dir.join(TTS_RUNNER_ARCHIVE),
-            dir.join(format!("{TTS_RUNNER_ARCHIVE}.part")),
+            dir.join(asset.archive),
+            dir.join(format!("{}.part", asset.archive)),
         ] {
             if path.exists() {
                 fs::remove_file(path).map_err(|error| error.to_string())?;
@@ -3682,7 +4247,8 @@ fn tts_start(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<Mode
     let stdout = fs::File::create(&log_path).map_err(|error| error.to_string())?;
     let stderr = stdout.try_clone().map_err(|error| error.to_string())?;
 
-    let child = Command::new(&runner)
+    let mut command = Command::new(&runner);
+    command
         .current_dir(working_dir)
         .arg("-m")
         .arg(&model_path)
@@ -3697,7 +4263,9 @@ fn tts_start(app: AppHandle, state: State<'_, Mutex<TtsProcess>>) -> Result<Mode
         .arg("-c")
         .arg("8196")
         .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr))
+        .stderr(Stdio::from(stderr));
+    platform::hide_console(&mut command);
+    let child = command
         .spawn()
         .map_err(|error| {
             let message = tr!("Couldn't start {}: {error}", "Не удалось запустить {}: {error}", spec.label);
@@ -4015,6 +4583,16 @@ pub fn run() {
             write_character_backgrounds,
             validate_gguf,
             validate_runner,
+            inspect_gguf,
+            runner_info,
+            platform_info,
+            find_mmproj,
+            llm_runner_info,
+            download_llm_runner,
+            list_recommended_models,
+            download_recommended_model,
+            cancel_model_download,
+            delete_recommended_model,
             start_model,
             stop_model,
             model_status,
@@ -4065,9 +4643,12 @@ pub fn run() {
                 kill_stt_child(&app, stt_state.inner()).ok();
                 let tts_state = app.state::<Mutex<TtsProcess>>();
                 kill_tts_child(&app, tts_state.inner()).ok();
-                let audio = app.state::<system_audio::SystemAudioState>();
-                if let Some(stream) = audio.stream.lock().ok().and_then(|mut s| s.take()) {
-                    stream.stop_capture().ok();
+                #[cfg(target_os = "macos")]
+                {
+                    let audio = app.state::<system_audio::SystemAudioState>();
+                    if let Some(stream) = audio.stream.lock().ok().and_then(|mut s| s.take()) {
+                        stream.stop_capture().ok();
+                    }
                 }
             }
         });
@@ -4075,7 +4656,9 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_llama_build, AppSettings, MemoryItem, MemorySettings};
+    use super::{
+        parse_llama_build, AppSettings, ContextMode, MemoryItem, MemorySettings, RunnerFlavor,
+    };
 
     #[test]
     fn fresh_settings_default_to_english() {
@@ -4117,6 +4700,25 @@ mod tests {
         assert_eq!(encoded["createdAt"], 1);
         assert_eq!(encoded["sourceMessageId"], "msg-1");
         assert_eq!(encoded["pinned"], true);
+    }
+
+    #[test]
+    fn legacy_settings_default_new_runner_fields() {
+        let mut value = serde_json::to_value(AppSettings::default()).unwrap();
+        {
+            let object = value.as_object_mut().unwrap();
+            object.remove("contextMode");
+            object.remove("gpuLayers");
+            object.remove("threads");
+            object.remove("chatTemplate");
+            object.remove("runnerFlavor");
+        }
+        let parsed: AppSettings = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.context_mode, ContextMode::Auto);
+        assert_eq!(parsed.gpu_layers, 99);
+        assert_eq!(parsed.threads, 0);
+        assert!(parsed.chat_template.is_empty());
+        assert_eq!(parsed.runner_flavor, RunnerFlavor::Cpu);
     }
 
     #[test]

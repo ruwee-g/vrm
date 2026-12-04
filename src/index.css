@@ -1049,6 +1049,12 @@
   white-space: nowrap;
 }
 
+.settings-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .settings-chip::before {
   width: 5px;
   height: 5px;

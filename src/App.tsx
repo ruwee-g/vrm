@@ -33,6 +33,7 @@ import {
 } from "./localSpeech";
 import { MusicDetector } from "./audioMusicDetector";
 import { onSystemAudioChunk, startSystemAudio, stopSystemAudio } from "./systemAudio";
+import { loadPlatformCapabilities, type PlatformCapabilities } from "./platform";
 import { applyTheme, isTheme, listenThemeChanges } from "./theme";
 import { sanitizeSpeechText, splitIntoSentences, ttsPlayer } from "./tts";
 import { ttsModelOption, ttsRequestVoice } from "./ttsModels";
@@ -342,6 +343,7 @@ function MainApp() {
   const [micPhase, setMicPhase] = useState<MicPhase>("off");
   const [micError, setMicError] = useState("");
   const [speech, setSpeech] = useState(DEFAULT_SETTINGS.speech);
+  const platformCapsRef = useRef<PlatformCapabilities | null>(null);
   const [modelMode, setModelMode] = useState<ModelMode>(DEFAULT_SETTINGS.modelMode);
   const [apiConfigured, setApiConfigured] = useState(false);
   const [apiDisabled, setApiDisabled] = useState(false);
@@ -420,6 +422,22 @@ function MainApp() {
     const unsubscribe = subscribeToUpdates(setUpdateInfo);
     void startUpdateWatcher();
     return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void loadPlatformCapabilities().then((caps) => {
+      if (!active) return;
+      platformCapsRef.current = caps;
+      if (caps.systemAudio && settingsRef.current.systemAudioDance) {
+        void startSystemAudio().catch((error) =>
+          console.error("Не удалось включить системный звук", error),
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -1293,15 +1311,19 @@ function MainApp() {
         setLocalVision(nextSettings.localVision ?? false);
         setApiVision(nextSettings.apiVision ?? false);
         setManualMusic(nextSettings.manualMusic ?? false);
-        if (nextSettings.systemAudioDance) {
-          void startSystemAudio().catch((error) =>
-            console.error("Не удалось включить системный звук", error),
-          );
-        } else {
-          void stopSystemAudio().catch((error) =>
-            console.error("Не удалось выключить системный звук", error),
-          );
-        }
+        void (async () => {
+          const caps = platformCapsRef.current ?? (await loadPlatformCapabilities());
+          platformCapsRef.current = caps;
+          if (nextSettings.systemAudioDance && caps.systemAudio) {
+            await startSystemAudio().catch((error) =>
+              console.error("Не удалось включить системный звук", error),
+            );
+          } else {
+            await stopSystemAudio().catch((error) =>
+              console.error("Не удалось выключить системный звук", error),
+            );
+          }
+        })();
 
         customModelsRef.current = vrmList;
         charactersRef.current = nextCharacters;
@@ -1681,6 +1703,15 @@ function MainApp() {
 
     if (!speech.enabled) {
       fail(t("speech.micDisabled"));
+      return;
+    }
+
+    if (
+      speech.engine === "localParakeet" &&
+      platformCapsRef.current &&
+      !platformCapsRef.current.localSpeech
+    ) {
+      fail(t("speechError.local.platformUnsupported"));
       return;
     }
 

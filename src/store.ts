@@ -3,11 +3,24 @@ import { IS_PRERELEASE } from "./channel";
 import type { UiLanguage } from "./i18n";
 import type { MemoryItem } from "./memory";
 import type { NavbarButtonId } from "./navbarButtons";
+import type { RecommendedModels } from "./modelCatalog";
 import type { TtsModelId } from "./ttsModels";
+
+export type {
+  InstalledFileState,
+  ModelDownloadProgress,
+  RecommendedMmproj,
+  RecommendedModelFamily,
+  RecommendedModels,
+  RecommendedQuant,
+} from "./modelCatalog";
+export { MODEL_DOWNLOAD_PROGRESS_EVENT } from "./modelCatalog";
 
 export type KvCache = "f16" | "q8_0";
 export type Reasoning = "off" | "low" | "medium" | "high";
 export type ModelMode = "local" | "api";
+export type ContextMode = "auto" | "manual";
+export type RunnerFlavor = "cpu" | "cuda";
 
 export type ApiSettings = {
   baseUrl: string;
@@ -117,6 +130,47 @@ export type TtsRunnerInfo = {
   message: string;
 };
 
+export type GgufInfo = {
+  path: string;
+  fileSize: number;
+  version: number;
+  architecture: string;
+  name: string;
+  contextLength: number | null;
+  fileType: number | null;
+  quant: string | null;
+  hasChatTemplate: boolean;
+  chatTemplate: string | null;
+  splitCount: number | null;
+  splitIndex: number | null;
+  hasVisionEncoder: boolean;
+};
+
+export type RunnerFlags = {
+  jinja: boolean;
+  flashAttn: boolean;
+  noRepack: boolean;
+  reasoning: boolean;
+  kvCache: boolean;
+  chatTemplate: boolean;
+  mmproj: boolean;
+};
+
+export type RunnerInfo = {
+  path: string;
+  exists: boolean;
+  supported: boolean;
+  build: number | null;
+  version: string;
+  flags: RunnerFlags;
+  message: string;
+};
+
+export type PlatformInfo = {
+  os: string;
+  arch: string;
+};
+
 export const DEFAULT_TTS_SETTINGS: TtsSettings = {
   enabled: false,
   speakMode: "auto",
@@ -137,6 +191,11 @@ export type AppSettings = {
   port: number;
   kvCache: KvCache;
   reasoning: Reasoning;
+  contextMode: ContextMode;
+  gpuLayers: number;
+  threads: number;
+  chatTemplate: string;
+  runnerFlavor: RunnerFlavor;
   activeCharacterId: string;
   windowHeight: number;
   chatWidth: number;
@@ -364,6 +423,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   port: 8081,
   kvCache: "f16",
   reasoning: "off",
+  contextMode: "auto",
+  gpuLayers: 99,
+  threads: 0,
+  chatTemplate: "",
+  runnerFlavor: "cpu",
   activeCharacterId: DEFAULT_CHARACTER_ID,
   windowHeight: 680,
   chatWidth: 324,
@@ -522,6 +586,60 @@ export async function validateGguf(path: string): Promise<boolean> {
 
 export async function validateRunner(path: string): Promise<boolean> {
   return invoke<boolean>("validate_runner", { path });
+}
+
+export async function inspectGguf(path: string): Promise<GgufInfo> {
+  return invoke<GgufInfo>("inspect_gguf", { path });
+}
+
+export async function runnerInfo(path: string): Promise<RunnerInfo> {
+  return invoke<RunnerInfo>("runner_info", { path });
+}
+
+export async function platformInfo(): Promise<PlatformInfo> {
+  return invoke<PlatformInfo>("platform_info");
+}
+
+export async function findMmproj(path: string): Promise<string | null> {
+  return invoke<string | null>("find_mmproj", { path });
+}
+
+export async function llmRunnerInfo(): Promise<RunnerInfo> {
+  return invoke<RunnerInfo>("llm_runner_info");
+}
+
+export async function downloadLlmRunner(): Promise<RunnerInfo> {
+  return invoke<RunnerInfo>("download_llm_runner");
+}
+
+export async function listRecommendedModels(): Promise<RecommendedModels> {
+  return invoke<RecommendedModels>("list_recommended_models");
+}
+
+export const recommendedModels = listRecommendedModels;
+
+export async function downloadRecommendedModel(
+  familyId: string,
+  quantId: string,
+): Promise<RecommendedModels> {
+  return invoke<RecommendedModels>("download_recommended_model", {
+    familyId,
+    quantId,
+  });
+}
+
+export async function cancelModelDownload(): Promise<void> {
+  await invoke("cancel_model_download");
+}
+
+export async function deleteRecommendedModel(
+  familyId: string,
+  quantId: string,
+): Promise<RecommendedModels> {
+  return invoke<RecommendedModels>("delete_recommended_model", {
+    familyId,
+    quantId,
+  });
 }
 
 export async function startModel(): Promise<ModelStatus> {

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "runnerBuild": 12774,
+  "families": [
+    {
+      "id": "gemma-3-4b-qat",
+      "name": "Gemma 3 4B QAT",
+      "params": "4B",
+      "repo": "ggml-org/gemma-3-4b-it-qat-GGUF",
+      "revision": "bbcac0d065076c47042838c0675c602411b0dd4c",
+      "description": "Compact multilingual model with vision.",
+      "minRamGb": 8,
+      "vision": true,
+      "multilingual": true,
+      "contextLength": 131072,
+      "files": [
+        {
+          "id": "q4_0",
+          "quant": "Q4_0",
+          "file": "gemma-3-4b-it-qat-Q4_0.gguf",
+          "size": 2526080992,
+          "sha256": "ee91c3e7a4ab95d8c95672f9fcb58bf236b257e9f217966bcf53a5a6df4ab49a"
+        }
+      ],
+      "mmproj": {
+        "file": "mmproj-model-f16-4B.gguf",
+        "size": 851251744,
+        "sha256": "c5271cab492e27cd123f808e9115a677b2ecfdb21c8152c1ad45cc455f3b592b"
+      }
+    }
+  ]
+}
