@@ -1,15 +1,15 @@
 {
-  "version": "0.1.0-pre.7",
-  "notes": "Alpha pre-release with the universal GGUF launcher, recommended model catalog,\nresumable model downloads, and Windows x64 support.\nWindows alpha: chat, GGUF models, TTS, notifications, and screenshots.\nSystem audio and local Parakeet STT are not available on Windows yet.\n",
-  "pub_date": "2026-12-04T09:51:08.029Z",
+  "version": "0.1.1-alpha",
+  "notes": "Alpha release with scene/time-of-day selection, refreshed app icon, universal GGUF launcher,\nrecommended model catalog, resumable model downloads, and Windows x64 support.\nWindows alpha: chat, GGUF models, TTS, notifications, and screenshots.\nSystem audio and local Parakeet STT are not available on Windows yet.\n",
+  "pub_date": "2026-12-06T12:27:42.134Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEFhTGpha21nZFI5RlFlWlZEVUlIZFp1bm9QM1JneGtJNUUrTkRHVnJHclZqU3U2aWlvSkFzTjdNMnNnRnZiYy93SENTcFg0MmpycnE3Z0htSi93L1FRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Mzc3ODIzCWZpbGU6VlJNIFByZS1SZWxlYXNlLmFwcC50YXIuZ3oJdmVyc2lvbjowLjEuMC1wcmUuNwpNdVlWTkJKWU8ycjQyU05rbmEvQ0l1Y3dxa3J1L0ovRHFjSTlPb0FmUmhrZ1djOHZRL0VIN2Y5VUJZLzBIV2gzMkk2VHVzR0JjUXJyWUZqazc1RFJCQT09Cg==",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.0-pre.7/VRM.Pre-Release.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEZqdVhoWkI0M0VOcVI2anc2azZkYmZHbVdUc3JRU3dPQWxUSUFKNURtVmlYM2JROUZXNnd0MU1VSUpuT3QwT2JxVGxkTnFZOVM2bmVFRlArSzVPcVFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYwMDA1CWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYS5hcHAudGFyLmd6CXZlcnNpb246MC4xLjEtYWxwaGEKMTIwQ0owdEI3a2ZXVk15Vk84SVYyME56NE5kZ1c0eHhVZ3g2YXQ3TERJOGN4azZuTjk0cmhjd0p5TGcrS1pMbWErWGVQdXp1ODFyaFBNeWhhRGRuQkE9PQo=",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha/LiveCompanion.Alpha.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEthTzZaV0dabVZNRjgzN1kxekR1OXRzdWdvQVB4ZllVaE0rU2dqd29TRkJ6VktBMXFuZS92QkZEYkVBbGZXUVphSXlIRllxdG11NXNQWGxxZkFuZ3dRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Mzc3ODUxCWZpbGU6VlJNIFByZS1SZWxlYXNlXzAuMS4wLXByZS43X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMC1wcmUuNwpJcnQyL2dUVnVINTNxOTMvdzNKU3ZndWlsRk5LV2VrODUybU0vdjcrcVk2N05UdGhwU2tkYjl2Mlc5WktXeTgwaE1uRnRuLzlZeG1QMkE4em9ZblZDZz09Cg==",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.0-pre.7/VRM.Pre-Release_0.1.0-pre.7_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUE8zYTBiTkdhTklQaHgzVm1ybThtb2hCUzBXVFRJQ2FNSm0vd05lQ3U0RVdyRFlEMmFMRE9ZYTZXYjlUYmR1SDRwdVAvV3h6K1JLbnZaWEFYUE80dFE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTU5OTE5CWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYV8wLjEuMS1hbHBoYV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4xLjEtYWxwaGEKR0hJZmpQUDFDM0JqMEVSZmRpZjJndUxMOGRMTHZDRGV0VGhsU0p2Z0ExRmRZVllrU1hOTDdmMWE3VEdrOFdDY0pCbXB2ZlhNdHh3cHphc05qb0NiQWc9PQo=",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha/LiveCompanion.Alpha_0.1.1-alpha_x64-setup.exe"
     }
   }
 }
