@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LiveCompanion Pre-Release",
-  "version": "0.1.0-pre.7",
+  "productName": "LiveCompanion Alpha",
+  "version": "0.1.1-alpha",
   "identifier": "com.ruwee.vrmapp.prerelease",
   "build": {
     "beforeDevCommand": "npm run dev:pre",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "LiveCompanion Pre-Release",
+        "title": "LiveCompanion Alpha",
         "width": 470,
         "height": 680,
         "decorations": false,

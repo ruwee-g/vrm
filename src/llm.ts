@@ -13,6 +13,7 @@ import type {
   ChatMessage,
   GroupResponseLength,
 } from "./store";
+import type { ScenePrompt } from "./scenes";
 
 export type LlmErrorCode = "missingConfig" | "cancelled" | "emptyResponse";
 
@@ -67,6 +68,7 @@ export type ChatRequest = {
   history: ChatMessage[];
   summary?: string;
   memory?: string;
+  scene?: ScenePrompt;
   signal: AbortSignal;
   onDelta?: (delta: string) => void;
 };
@@ -90,6 +92,7 @@ export type GroupChatRequest = {
   characters: [Character, Character];
   history: ChatMessage[];
   summary?: string;
+  scene?: ScenePrompt;
   signal: AbortSignal;
 };
 
@@ -105,12 +108,13 @@ export type ProactiveReplyArgs = {
   character: Character;
   history: ChatMessage[];
   kind: ProactiveReplyKind;
+  scene?: ScenePrompt;
   signal?: AbortSignal;
 };
 
 export type ProactiveSystemTextArgs = Pick<
   ProactiveReplyArgs,
-  "settings" | "character" | "history" | "kind"
+  "settings" | "character" | "history" | "kind" | "scene"
 >;
 
 type ChatTurn = { role: "user" | "assistant"; content: string };
@@ -248,6 +252,13 @@ function personaSystemBlock(settings: AppSettings): string {
     `Name: ${personaName(settings)}`,
     `Information: ${resolveUserTag(description, settings)}`,
   ].join("\n");
+}
+
+function sceneSystemBlock(scene?: ScenePrompt): string {
+  if (!scene) return "";
+  const lines = [scene.current.trim()];
+  if (scene.change?.trim()) lines.push(scene.change.trim());
+  return lines.filter(Boolean).join("\n");
 }
 
 function characterSystemText(character: Character, settings: AppSettings): string {
@@ -517,6 +528,7 @@ export async function requestChatReply({
   history,
   summary,
   memory,
+  scene,
   signal,
   onDelta,
 }: ChatRequest): Promise<string> {
@@ -529,6 +541,8 @@ export async function requestChatReply({
   if (personaBlock) systemParts.push(personaBlock);
   const timeBlock = realTimeSystemBlock(character);
   if (timeBlock) systemParts.push(timeBlock);
+  const sceneBlock = sceneSystemBlock(scene);
+  if (sceneBlock) systemParts.push(sceneBlock);
 
   const memoryBlock = memory?.trim();
   if (memoryBlock) {
@@ -592,6 +606,7 @@ export function buildProactiveSystemText({
   character,
   history,
   kind,
+  scene,
 }: ProactiveSystemTextArgs): string {
   const systemParts: string[] = [];
   const characterText = characterSystemText(character, settings);
@@ -611,6 +626,8 @@ export function buildProactiveSystemText({
   } else if (kind === "random") {
     systemParts.push(localTimeSystemBlock());
   }
+  const sceneBlock = sceneSystemBlock(scene);
+  if (sceneBlock) systemParts.push(sceneBlock);
 
   systemParts.push(PROACTIVE_KIND_HINTS[kind], PROACTIVE_COMMON_RULES, REACTION_PROMPT_HINT);
   return systemParts.filter(Boolean).join("\n\n");
@@ -621,9 +638,10 @@ export async function requestProactiveReply({
   character,
   history,
   kind,
+  scene,
   signal,
 }: ProactiveReplyArgs): Promise<string> {
-  const content = buildProactiveSystemText({ settings, character, history, kind });
+  const content = buildProactiveSystemText({ settings, character, history, kind, scene });
 
   const controller = new AbortController();
   const forwardAbort = () => controller.abort();
@@ -743,6 +761,7 @@ function groupCharacterDescription(
 function groupSystemParts(
   characters: [Character, Character],
   settings: AppSettings,
+  scene?: ScenePrompt,
 ): string[] {
   const [first, second] = characters;
   const parts = [
@@ -756,6 +775,8 @@ function groupSystemParts(
   );
   const rules = resolveUserTag(groupConfig(settings).rules, settings);
   if (rules) parts.push(`Conversation rules:\n${rules}`);
+  const sceneBlock = sceneSystemBlock(scene);
+  if (sceneBlock) parts.push(sceneBlock);
   return parts;
 }
 
@@ -791,12 +812,13 @@ export async function requestGroupChatReply({
   characters,
   history,
   summary,
+  scene,
   signal,
 }: GroupChatRequest): Promise<string> {
   const config = groupConfig(settings);
   const recent = trimRecent(history, config.historyDepth);
   const snippets = keywordSnippets(history, recent.length, settings);
-  const systemParts = groupSystemParts(characters, settings);
+  const systemParts = groupSystemParts(characters, settings, scene);
   const timeCharacter = characters.find((item) => item.realTime !== false);
   if (timeCharacter) {
     const timeBlock = realTimeSystemBlock(timeCharacter);

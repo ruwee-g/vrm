@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { notifyProactive } from "./notifications";
 import { requestProactiveReply } from "./llm";
+import { normalizeSceneId, normalizeTimeOfDay, scenePrompt } from "./scenes";
 import {
   GREETING_AWAY_MS,
   TICK_MS,
@@ -191,12 +192,18 @@ export function useProactiveActivity(args: UseProactiveActivityArgs): {
         const history = await current.readLocalChat(chatId);
         if (controller.signal.aborted) return;
 
+        const scene = scenePrompt(
+          normalizeSceneId(current.settingsRef.current.sceneId),
+          normalizeTimeOfDay(current.settingsRef.current.sceneTimeOfDay),
+          false,
+        );
         const reply = await current.enqueueLlm(() =>
           requestProactiveReply({
             settings: current.settingsRef.current,
             character,
             history,
             kind,
+            scene,
             signal: controller.signal,
           }),
         );

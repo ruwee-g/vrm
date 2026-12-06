@@ -29,7 +29,7 @@ const dmgName = existsSync(dmgDir)
 
 const args = process.argv.slice(2);
 const create = args.includes("--create");
-const notes = args.find((arg) => !arg.startsWith("--")) || `VRM Pre-Release ${version}`;
+const notes = args.find((arg) => !arg.startsWith("--")) || `LiveCompanion Alpha ${version}`;
 
 const latest = {
   version,
@@ -65,7 +65,7 @@ if (create) {
       "create",
       tag,
       "--title",
-      `VRM Pre-Release ${version}`,
+      `LiveCompanion Alpha ${version}`,
       "--notes",
       notes,
       ...assets,

@@ -5,6 +5,7 @@ export const NAVBAR_BUTTONS = [
   { id: "group", labelKey: "nav.group" },
   { id: "screen", labelKey: "nav.screen" },
   { id: "bg", labelKey: "nav.bg" },
+  { id: "scene", labelKey: "nav.scene" },
   { id: "reactions", labelKey: "nav.reactions" },
   { id: "mic", labelKey: "nav.mic" },
   { id: "view", labelKey: "nav.view" },

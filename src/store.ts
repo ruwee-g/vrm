@@ -5,6 +5,7 @@ import type { MemoryItem } from "./memory";
 import type { NavbarButtonId } from "./navbarButtons";
 import type { RecommendedModels } from "./modelCatalog";
 import type { TtsModelId } from "./ttsModels";
+import { DEFAULT_SCENE_ID, DEFAULT_TIME_OF_DAY, normalizeSceneId, normalizeTimeOfDay, type SceneId, type TimeOfDay } from "./scenes";
 
 export type {
   InstalledFileState,
@@ -202,6 +203,8 @@ export type AppSettings = {
   chatAppearance: ChatAppearance;
   navbarVisibility: NavbarVisibility;
   hiddenNavbarButtons?: NavbarButtonId[];
+  sceneId?: SceneId;
+  sceneTimeOfDay?: TimeOfDay;
   viewMode: ViewMode;
   theme: Theme;
   uiLanguage?: UiLanguage;
@@ -434,6 +437,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chatAppearance: "default",
   navbarVisibility: "always",
   hiddenNavbarButtons: [],
+  sceneId: DEFAULT_SCENE_ID,
+  sceneTimeOfDay: DEFAULT_TIME_OF_DAY,
   viewMode: "default",
   theme: "light",
   uiLanguage: "en",
@@ -456,7 +461,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 export async function readSettings(): Promise<AppSettings> {
-  return invoke<AppSettings>("read_settings");
+  const settings = await invoke<AppSettings>("read_settings");
+  return {
+    ...DEFAULT_SETTINGS,
+    ...settings,
+    sceneId: normalizeSceneId(settings.sceneId),
+    sceneTimeOfDay: normalizeTimeOfDay(settings.sceneTimeOfDay),
+  };
 }
 
 export async function writeSettings(settings: AppSettings): Promise<void> {

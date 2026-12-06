@@ -5,7 +5,7 @@ Desktop-приложение с 3D-персонажем, чатом, локал�
 ## Каналы
 
 - **Dev**: `com.ruwee.vrmapp`, порт Vite `1420`, команда `npm run tauri dev`.
-- **Pre-Release**: `com.ruwee.vrmapp.prerelease`, порт Vite `1421`, product `VRM Pre-Release`.
+- **Alpha (pre-release)**: `com.ruwee.vrmapp.prerelease`, порт Vite `1421`, product `LiveCompanion Alpha` (tag scheme: `vX.Y.Z-alpha`).
 
 Pre-релиз поставляется с bundled-персонажем Suzumiya Haruhi и не содержит личных данных.
 
@@ -106,7 +106,7 @@ TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/vrm-pre-release.key" npm run tauri:build
 
 ### Публикация через GitHub Actions
 
-Основной путь релиза — workflow `.github/workflows/release.yml`. Он запускается по тегу вида `v*-pre.*` и:
+Основной путь релиза — workflow `.github/workflows/release.yml`. Он запускается по тегу вида `v*-alpha*` (также поддерживаются старые `v*-pre.*`) и:
 
 1. создаёт GitHub Release с флагом **pre-release**;
 2. собирает macOS arm64 (`.dmg`, `.app.tar.gz` + `.sig`) на `macos-26`;
@@ -122,11 +122,11 @@ TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/vrm-pre-release.key" npm run tauri:build
 Запуск:
 
 ```bash
-git tag v0.1.0-pre.7
-git push origin v0.1.0-pre.7
+git tag v0.1.1-alpha
+git push origin v0.1.1-alpha
 ```
 
-Если сборку нужно повторить без нового тега: `Actions` → `Release pre-release` → `Run workflow`, укажи существующий тег (например, `v0.1.0-pre.7`).
+Если сборку нужно повторить без нового тега: `Actions` → `Release alpha` → `Run workflow`, укажи существующий тег (например, `v0.1.1-alpha`).
 
 Если `main` защищён от push из Actions, job `publish` не сможет обновить `latest.json`; тогда разреши push для GitHub Actions или переключи endpoint updater на `releases/latest/download/latest.json`.
 

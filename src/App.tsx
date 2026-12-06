@@ -39,6 +39,7 @@ import { sanitizeSpeechText, splitIntoSentences, ttsPlayer } from "./tts";
 import { ttsModelOption, ttsRequestVoice } from "./ttsModels";
 import { useT } from "./uiLanguage";
 import type { TranslationKey } from "./i18n";
+import { DEFAULT_SCENE_ID, DEFAULT_TIME_OF_DAY, SCENE_LIST, TIME_OF_DAY_LIST, TIME_OF_DAY_LABEL_KEY, normalizeSceneId, normalizeTimeOfDay, sceneBackground, scenePrompt, sceneUsesCustomBackground, type SceneId, type TimeOfDay } from "./scenes";
 import {
   NAVBAR_BUTTONS,
   isNavbarButtonVisible,
@@ -135,6 +136,7 @@ const BUTTON_ICONS: Record<NavbarButtonId, string> = {
   group: "/icons/nav/group.svg?v=1",
   screen: "/icons/nav/screen.svg?v=1",
   bg: "/icons/nav/bg.svg?v=3",
+  scene: "/icons/nav/bg.svg?v=3",
   reactions: "/icons/nav/reactions.svg?v=1",
   mic: "/icons/nav/mic.svg?v=3",
   view: "/icons/nav/view.svg?v=3",
@@ -386,6 +388,10 @@ function MainApp() {
   const [backgroundLibrary, setBackgroundLibrary] = useState<BackgroundInfo[]>([]);
   const [backgroundUrls, setBackgroundUrls] = useState<Record<string, string>>({});
   const [backgroundNotice, setBackgroundNotice] = useState("");
+  const [sceneId, setSceneId] = useState<SceneId>(DEFAULT_SCENE_ID);
+  const [sceneTimeOfDay, setSceneTimeOfDay] = useState<TimeOfDay>(DEFAULT_TIME_OF_DAY);
+  const [scenePanelOpen, setScenePanelOpen] = useState(false);
+  const pendingSceneChangeRef = useRef(false);
   const [characterBackground, setCharacterBackground] = useState<CharacterBackgrounds>(
     emptyCharacterBackgrounds,
   );
@@ -843,6 +849,18 @@ function MainApp() {
     }, MEMORY_EXTRACT_DELAY_MS);
   };
 
+  const activeScenePrompt = () => {
+    const changed = pendingSceneChangeRef.current;
+    return {
+      changed,
+      scene: scenePrompt(
+        normalizeSceneId(settingsRef.current.sceneId),
+        normalizeTimeOfDay(settingsRef.current.sceneTimeOfDay),
+        changed,
+      ),
+    };
+  };
+
   const performChatRequest = async ({
     chatId,
     history,
@@ -888,6 +906,7 @@ function MainApp() {
             rankMemories(memories, lastUserText, Date.now(), MEMORY_CONTEXT_ITEMS),
           );
 
+      const { scene, changed: sceneChanged } = activeScenePrompt();
       const reply = await enqueueLlm(() =>
         grouped
           ? requestGroupChatReply({
@@ -895,6 +914,7 @@ function MainApp() {
               characters: group,
               history,
               summary: summary.text,
+              scene,
               signal: controller.signal,
             })
           : requestChatReply({
@@ -903,6 +923,7 @@ function MainApp() {
               history,
               summary: summary.text,
               memory: memoryBlock || undefined,
+              scene,
               signal: controller.signal,
               onDelta: streamTts
                 ? (delta) => {
@@ -952,6 +973,7 @@ function MainApp() {
         );
         applyReadIds(chatId, pendingIds);
       }
+      if (sceneChanged) pendingSceneChangeRef.current = false;
       void ensureSummary(chatId);
       if (!grouped) {
         scheduleMemoryExtraction(chatId, character!, history, reply);
@@ -1305,6 +1327,8 @@ function MainApp() {
         setHiddenNavbarButtons(
           normalizeHiddenNavbarButtons(nextSettings.hiddenNavbarButtons),
         );
+        setSceneId(normalizeSceneId(nextSettings.sceneId));
+        setSceneTimeOfDay(normalizeTimeOfDay(nextSettings.sceneTimeOfDay));
         const nextViewMode = nextSettings.viewMode ?? "default";
         viewModeRef.current = nextViewMode;
         setViewMode(nextViewMode);
@@ -2141,6 +2165,32 @@ function MainApp() {
     void commitCharacterBackground({ ...current, activeId: id }, target);
   };
 
+  const selectScene = (id: SceneId) => {
+    if (id === sceneId) {
+      setScenePanelOpen(false);
+      return;
+    }
+    setSceneId(id);
+    pendingSceneChangeRef.current = true;
+    const nextSettings = { ...settingsRef.current, sceneId: id };
+    settingsRef.current = nextSettings;
+    void writeSettings(nextSettings).catch((error) =>
+      console.error("Не удалось сохранить сцену", error),
+    );
+    setScenePanelOpen(false);
+  };
+
+  const selectSceneTime = (time: TimeOfDay) => {
+    if (time === sceneTimeOfDay) return;
+    setSceneTimeOfDay(time);
+    pendingSceneChangeRef.current = true;
+    const nextSettings = { ...settingsRef.current, sceneTimeOfDay: time };
+    settingsRef.current = nextSettings;
+    void writeSettings(nextSettings).catch((error) =>
+      console.error("Не удалось сохранить время сцены", error),
+    );
+  };
+
   const detachBackground = (id: string, target: "primary" | "partner" = "primary") => {
     setBackgroundNotice("");
     const current =
@@ -2194,6 +2244,7 @@ function MainApp() {
     setCharactersOpen(false);
     setReactionsOpen(false);
     setGroupPanelOpen(false);
+    setScenePanelOpen(false);
     setChatOpen(false);
     setPowerMenu(null);
   };
@@ -2492,24 +2543,39 @@ function MainApp() {
     );
   };
 
+  const activeScene = sceneId;
+  const activeSceneTime = sceneTimeOfDay;
+  const sceneBackgroundStyle = sceneUsesCustomBackground(activeScene)
+    ? {
+        backgroundColor: "#f4f4f5",
+        backgroundImage: sceneBackground(activeScene, activeSceneTime),
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+      }
+    : null;
+
   const activeBackgroundUrl = backgroundUrls[characterBackground.activeId];
-  const modelBackgroundStyle = activeBackgroundUrl
-    ? {
-        backgroundColor: "#f4f4f5",
-        backgroundImage: `url("${activeBackgroundUrl}")`,
-        backgroundSize: "cover",
-        backgroundPosition: "center",
-      }
-    : { backgroundColor: "#f4f4f5" };
+  const modelBackgroundStyle = sceneBackgroundStyle
+    ? sceneBackgroundStyle
+    : activeBackgroundUrl
+      ? {
+          backgroundColor: "#f4f4f5",
+          backgroundImage: `url("${activeBackgroundUrl}")`,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+        }
+      : { backgroundColor: "#f4f4f5" };
   const partnerBackgroundUrl = backgroundUrls[partnerBackground.activeId];
-  const partnerModelBackgroundStyle = partnerBackgroundUrl
-    ? {
-        backgroundColor: "#f4f4f5",
-        backgroundImage: `url("${partnerBackgroundUrl}")`,
-        backgroundSize: "cover",
-        backgroundPosition: "center",
-      }
-    : { backgroundColor: "#f4f4f5" };
+  const partnerModelBackgroundStyle = sceneBackgroundStyle
+    ? sceneBackgroundStyle
+    : partnerBackgroundUrl
+      ? {
+          backgroundColor: "#f4f4f5",
+          backgroundImage: `url("${partnerBackgroundUrl}")`,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+        }
+      : { backgroundColor: "#f4f4f5" };
 
   const cropCover = cropImageSize
     ? Math.max(CROP_W / cropImageSize.width, CROP_H / cropImageSize.height)
@@ -2612,6 +2678,7 @@ function MainApp() {
     const panelActive =
       (b.id === "chat" && chatOpen) ||
       (b.id === "bg" && (isB ? backgroundsBOpen : backgroundsOpen)) ||
+      (b.id === "scene" && scenePanelOpen) ||
       (b.id === "outfit" && (isB ? outfitBOpen : outfitOpen)) ||
       (b.id === "reactions" && reactionsOpen) ||
       (b.id === "user" && charactersOpen) ||
@@ -2631,6 +2698,7 @@ function MainApp() {
       setCharactersOpen(false);
       setReactionsOpen(false);
       setGroupPanelOpen(false);
+      setScenePanelOpen(false);
     };
 
     return (
@@ -2652,6 +2720,8 @@ function MainApp() {
             ? chatOpen
             : b.id === "bg"
               ? isB ? backgroundsBOpen : backgroundsOpen
+              : b.id === "scene"
+                ? scenePanelOpen
               : b.id === "outfit"
                 ? isB ? outfitBOpen : outfitOpen
                 : b.id === "view"
@@ -2677,6 +2747,10 @@ function MainApp() {
             const wasOpen = isB ? backgroundsBOpen : backgroundsOpen;
             closePanels();
             setOpen(!wasOpen);
+          } else if (b.id === "scene") {
+            const wasOpen = scenePanelOpen;
+            closePanels();
+            setScenePanelOpen(!wasOpen);
           } else if (b.id === "outfit") {
             const setOpen = isB ? setOutfitBOpen : setOutfitOpen;
             const wasOpen = isB ? outfitBOpen : outfitOpen;
@@ -2988,6 +3062,94 @@ function MainApp() {
     </div>
   );
 
+
+  const renderScenePanel = (order?: number) => (
+    <div
+      className={`shrink-0 overflow-hidden transition-[width] duration-[360ms] ease-in-out ${scenePanelOpen ? "w-[250px]" : "w-0"}`}
+      style={order === undefined ? undefined : { order }}
+    >
+      <div
+        inert={!scenePanelOpen}
+        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${scenePanelOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+      >
+        <div className="mb-3 flex items-center justify-between px-1 pt-1">
+          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.scene")}</span>
+          <button
+            type="button"
+            aria-label={t("panel.closeScenes")}
+            title={t("panel.closeScenes")}
+            onClick={() => setScenePanelOpen(false)}
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="mb-3 grid grid-cols-4 gap-1">
+          {TIME_OF_DAY_LIST.map((time) => {
+            const active = time === sceneTimeOfDay;
+            return (
+              <button
+                key={time}
+                type="button"
+                aria-label={t(TIME_OF_DAY_LABEL_KEY[time])}
+                title={t(TIME_OF_DAY_LABEL_KEY[time])}
+                onClick={() => selectSceneTime(time)}
+                className={`rounded-full px-1 py-1.5 text-[10px] font-medium transition ${
+                  active
+                    ? "bg-neutral-800 text-white"
+                    : "bg-white/60 text-neutral-600 hover:bg-white/90 hover:text-neutral-900"
+                }`}
+              >
+                {t(TIME_OF_DAY_LABEL_KEY[time])}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {SCENE_LIST.map((scene) => {
+            const active = scene.id === sceneId;
+            const userHomeBg = backgroundUrls[characterBackground.activeId];
+            const preview = sceneUsesCustomBackground(scene.id)
+              ? sceneBackground(scene.id, sceneTimeOfDay)
+              : userHomeBg
+                ? `url("${userHomeBg}")`
+                : "none";
+            return (
+              <button
+                key={scene.id}
+                type="button"
+                aria-label={t(scene.labelKey)}
+                title={t(scene.labelKey)}
+                onClick={() => selectScene(scene.id)}
+                className="group relative flex aspect-[4/3] flex-col overflow-hidden rounded-xl text-left shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03]"
+                style={{ backgroundColor: "#f4f4f5", backgroundImage: preview, backgroundSize: "cover", backgroundPosition: "center" }}
+              >
+                {scene.id === "home" && (
+                  <span className="absolute left-1 top-1 rounded-full bg-white/70 px-1.5 py-0.5 text-[8px] font-medium text-neutral-700">
+                    BG
+                  </span>
+                )}
+                <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/45 to-transparent px-2 pb-1.5 pt-5 text-[11px] font-medium leading-tight text-white">
+                  {t(scene.labelKey)}
+                </span>
+                {active && (
+                  <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-neutral-900/75 text-[10px] text-white">
+                    ✓
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="mt-3 px-1 text-[10px] leading-[14px] text-neutral-500">
+          {t("panel.sceneHint")}
+        </p>
+      </div>
+    </div>
+  );
   const renderReactionsPanel = (order?: number) => (
     <div
       className={`shrink-0 overflow-hidden transition-[width] duration-[360ms] ease-in-out ${reactionsOpen ? "w-[250px]" : "w-0"}`}
@@ -3432,8 +3594,10 @@ function MainApp() {
             navCompact(visibleButtons.length),
             "A",
           )}
+        {!groupActive && renderScenePanel(immersive ? undefined : undefined)}
         {!groupActive &&
           renderBackgroundPanel("primary", backgroundsOpen, setBackgroundsOpen, fileInputRef)}
+        {groupActive && renderScenePanel(immersive ? undefined : 2)}
         {groupActive &&
           renderBackgroundPanel("partner", backgroundsBOpen, setBackgroundsBOpen, fileInputBRef, immersive ? undefined : 3)}
         {renderCharactersPanel(immersive ? undefined : groupActive ? 5 : undefined)}
