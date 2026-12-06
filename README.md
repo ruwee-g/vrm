@@ -122,11 +122,11 @@ TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/vrm-pre-release.key" npm run tauri:build
 Запуск:
 
 ```bash
-git tag v0.1.1-alpha.1
-git push origin v0.1.1-alpha.1
+git tag v0.1.1-alpha.2
+git push origin v0.1.1-alpha.2
 ```
 
-Если сборку нужно повторить без нового тега: `Actions` → `Release alpha` → `Run workflow`, укажи существующий тег (например, `v0.1.1-alpha.1`).
+Если сборку нужно повторить без нового тега: `Actions` → `Release alpha` → `Run workflow`, укажи существующий тег (например, `v0.1.1-alpha.2`).
 
 Если `main` защищён от push из Actions, job `publish` не сможет обновить `latest.json`; тогда разреши push для GitHub Actions или переключи endpoint updater на `releases/latest/download/latest.json`.
 

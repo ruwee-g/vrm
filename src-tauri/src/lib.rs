@@ -127,11 +127,7 @@ fn runner_asset(flavor: RunnerFlavor) -> Result<RunnerAsset, String> {
 const MIN_TTS_RUNNER_BUILD: u64 = MIN_LLM_RUNNER_BUILD;
 const DEFAULT_TTS_PORT: u16 = 8083;
 const IS_PRERELEASE: bool = cfg!(feature = "prerelease");
-const DEFAULT_MODEL_ID: &str = if IS_PRERELEASE {
-    "Haruhi_school.vrm"
-} else {
-    "builtin"
-};
+const DEFAULT_MODEL_ID: &str = "builtin";
 const DEFAULT_SYSTEM_PROMPT: &str = "You are not an AI or assistant. You are this person, speaking right now. Stay in character completely.\n\nOutput only spoken dialogue. No narration, stage directions, asterisks or italics for actions, no descriptions of gestures, expressions, thoughts, or the other person. Never speak for the user. Do not summarize or explain the conversation. Show hesitation through word choice and punctuation, not description.\n\nSound human and imperfect, in your own voice. No AI filler or clichés.\n\nA technical tag may be requested after the reply. Output it exactly as instructed and treat it as outside the dialogue.";
 const DEFAULT_CHARACTER_ID: &str = "default";
 const DEFAULT_BACKGROUND_ID: &str = "default";
@@ -1637,8 +1633,17 @@ fn seed_prerelease_characters(app: &AppHandle) -> Result<Vec<StoredCharacter>, S
     let seed: PrereleaseCharacterSeed =
         serde_json::from_str(&raw).map_err(|error| error.to_string())?;
 
-    let avatar_bytes = fs::read(dir.join(&seed.avatar_file)).map_err(|error| error.to_string())?;
-    let avatar_file = write_avatar_bytes(app, &seed.id, "jpg", &avatar_bytes)?;
+    let avatar_file = if seed.avatar_file.trim().is_empty() {
+        None
+    } else {
+        let avatar_path = dir.join(&seed.avatar_file);
+        if avatar_path.is_file() {
+            let avatar_bytes = fs::read(&avatar_path).map_err(|error| error.to_string())?;
+            Some(write_avatar_bytes(app, &seed.id, "jpg", &avatar_bytes)?)
+        } else {
+            None
+        }
+    };
 
     let destination = models_dir(app)?;
     fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
@@ -1660,10 +1665,14 @@ fn seed_prerelease_characters(app: &AppHandle) -> Result<Vec<StoredCharacter>, S
         system_prompt: Some(seed.system_prompt),
         prompt: seed.prompt,
         examples: Some(seed.examples),
-        model_id: seed.model_id,
+        model_id: if seed.model_id.trim().is_empty() {
+            DEFAULT_MODEL_ID.to_string()
+        } else {
+            seed.model_id
+        },
         model_ids: seed.model_ids,
         avatar: None,
-        avatar_file: Some(avatar_file),
+        avatar_file,
         real_time: seed.real_time,
         idle_activity: seed.idle_activity,
         idle_intensity: seed.idle_intensity,

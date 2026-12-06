@@ -1,16 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "resources": [
-      "resources/prerelease/avatar.jpg",
       "resources/prerelease/default-character.json",
-      "resources/prerelease/settings.json",
-      "resources/prerelease/Haruhi_Bunny.vrm",
-      "resources/prerelease/Haruhi_school.vrm",
-      "resources/prerelease/Haruhi_sport.vrm",
-      "resources/prerelease/Haruhi_swimsuit.vrm",
-      "resources/prerelease/Haruhi_winter.vrm"
+      "resources/prerelease/settings.json"
     ]
   }
 }

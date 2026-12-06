@@ -2438,6 +2438,12 @@ export default function Settings() {
     }
   };
 
+  void toggleSystemAudioDance;
+  void downloadSelectedModel;
+  void cancelSelectedDownload;
+  void useSelectedModel;
+  void removeSelectedModel;
+
   const installLlmRunner = async () => {
     setRunnerBusy(true);
     setModelNotice("");
@@ -3262,9 +3268,9 @@ export default function Settings() {
                     <ToggleRow
                       label={t("settings.general.systemAudio.label")}
                       description={t("settings.general.systemAudio.description")}
-                      checked={settings.systemAudioDance ?? false}
-                      disabled={!systemAudioSupported}
-                      onChange={(value) => void toggleSystemAudioDance(value)}
+                      checked={false}
+                      disabled
+                      onChange={() => undefined}
                     />
                     {!systemAudioSupported ? (
                       <Helper className="mt-2">
@@ -3298,8 +3304,9 @@ export default function Settings() {
                   <ToggleRow
                     label={t("settings.general.manualMusic.label")}
                     description={t("settings.general.manualMusic.description")}
-                    checked={settings.manualMusic ?? false}
-                    onChange={(value) => void updateSettings({ manualMusic: value })}
+                    checked={false}
+                    disabled
+                    onChange={() => undefined}
                   />
                 </div>
               </Card>
@@ -3442,6 +3449,8 @@ export default function Settings() {
                       value={familyId}
                       onChange={(event) => selectCatalogFamily(event.target.value)}
                       className="settings-select"
+                      disabled
+                      aria-disabled="true"
                     >
                       {!catalogFamilies.length && (
                         <option value="">
@@ -3462,7 +3471,8 @@ export default function Settings() {
                       value={quantId}
                       onChange={(event) => selectCatalogQuant(event.target.value)}
                       className="settings-select"
-                      disabled={!selectedQuants.length}
+                      disabled
+                      aria-disabled="true"
                     >
                       {!selectedQuants.length && (
                         <option value="">
@@ -3543,33 +3553,19 @@ export default function Settings() {
                         />
                       </div>
                     )}
+                    <Helper tone="warning" className="mt-2">
+                      Model downloads are temporarily disabled in this alpha build.
+                    </Helper>
                     <div className="settings-actions mt-3">
-                      {runningDownload ? (
-                        <Button onClick={() => void cancelSelectedDownload()}>
-                          {t("settings.model.local.cancelDownload")}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="primary"
-                          disabled={selectedQuant.installed && selectedQuant.valid}
-                          onClick={() => void downloadSelectedModel()}
-                        >
-                          {t("settings.model.local.download")}
-                        </Button>
-                      )}
-                      {selectedQuant.installed && selectedQuant.valid && (
-                        <Button variant="primary" onClick={useSelectedModel}>
-                          {t("settings.model.local.use")}
-                        </Button>
-                      )}
-                      {(selectedQuant.installed || selectedQuant.partial) && (
-                        <Button
-                          disabled={Boolean(runningDownload)}
-                          onClick={() => void removeSelectedModel()}
-                        >
-                          {t("settings.model.local.delete")}
-                        </Button>
-                      )}
+                      <Button variant="primary" disabled aria-disabled="true">
+                        {t("settings.model.local.download")}
+                      </Button>
+                      <Button variant="primary" disabled aria-disabled="true">
+                        {t("settings.model.local.use")}
+                      </Button>
+                      <Button disabled aria-disabled="true">
+                        {t("settings.model.local.delete")}
+                      </Button>
                     </div>
                   </>
                 )}

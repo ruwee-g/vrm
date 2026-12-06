@@ -316,7 +316,7 @@ export const DEFAULT_VIEW_TRANSFORM: ViewTransform = {
   zoom: 1,
 };
 
-export const DEFAULT_MODEL_ID = IS_PRERELEASE ? "Haruhi_school.vrm" : "builtin";
+export const DEFAULT_MODEL_ID = "builtin";
 export const DEFAULT_CHARACTER_ID = "default";
 export const DEFAULT_BACKGROUND_ID = "default";
 
@@ -467,6 +467,9 @@ export async function readSettings(): Promise<AppSettings> {
     ...settings,
     sceneId: normalizeSceneId(settings.sceneId),
     sceneTimeOfDay: normalizeTimeOfDay(settings.sceneTimeOfDay),
+    // Public alpha build: keep music-dance features disabled.
+    manualMusic: false,
+    systemAudioDance: false,
   };
 }
 

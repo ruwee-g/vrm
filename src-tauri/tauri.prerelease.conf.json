@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "LiveCompanion Alpha",
-  "version": "0.1.1-alpha.1",
+  "version": "0.1.1-alpha.2",
   "identifier": "com.ruwee.vrmapp.prerelease",
   "build": {
     "beforeDevCommand": "npm run dev:pre",
@@ -44,14 +44,8 @@
       "resources/crispasr-macos-arm64/libc2pa_c.dylib",
       "resources/crispasr-macos-arm64/LICENSE",
       "resources/crispasr-macos-arm64/THIRD_PARTY_NOTICES.txt",
-      "resources/prerelease/avatar.jpg",
       "resources/prerelease/default-character.json",
-      "resources/prerelease/settings.json",
-      "resources/prerelease/Haruhi_Bunny.vrm",
-      "resources/prerelease/Haruhi_school.vrm",
-      "resources/prerelease/Haruhi_sport.vrm",
-      "resources/prerelease/Haruhi_swimsuit.vrm",
-      "resources/prerelease/Haruhi_winter.vrm"
+      "resources/prerelease/settings.json"
     ],
     "icon": [
       "icons/32x32.png",

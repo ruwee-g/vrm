@@ -1334,19 +1334,13 @@ function MainApp() {
         setViewMode(nextViewMode);
         setLocalVision(nextSettings.localVision ?? false);
         setApiVision(nextSettings.apiVision ?? false);
-        setManualMusic(nextSettings.manualMusic ?? false);
+        setManualMusic(false);
         void (async () => {
           const caps = platformCapsRef.current ?? (await loadPlatformCapabilities());
           platformCapsRef.current = caps;
-          if (nextSettings.systemAudioDance && caps.systemAudio) {
-            await startSystemAudio().catch((error) =>
-              console.error("Не удалось включить системный звук", error),
-            );
-          } else {
-            await stopSystemAudio().catch((error) =>
-              console.error("Не удалось выключить системный звук", error),
-            );
-          }
+          await stopSystemAudio().catch((error) =>
+            console.error("Не удалось выключить системный звук", error),
+          );
         })();
 
         customModelsRef.current = vrmList;
