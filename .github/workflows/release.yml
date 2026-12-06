@@ -23,7 +23,7 @@ env:
   NODE_VERSION: "22"
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
   RELEASE_NOTES: |
-    Alpha release with scene/time-of-day selection, refreshed app icon, universal GGUF launcher,
+    Alpha release with scene/time-of-day selection, fixed app icon, universal GGUF launcher,
     recommended model catalog, resumable model downloads, and Windows x64 support.
     Windows alpha: chat, GGUF models, TTS, notifications, and screenshots.
     System audio and local Parakeet STT are not available on Windows yet.
