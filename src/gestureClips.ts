@@ -260,6 +260,9 @@ function gestureClip(vrm: VRM, id: ReactionId, definition: GestureDefinition) {
   const euler = new THREE.Euler();
   const offset = new THREE.Quaternion();
   const tracks: THREE.KeyframeTrack[] = [];
+  // Gestures are authored against VRM 0.x rigs; VRM 1.0 models are mirrored
+  // along X, so pitch/roll offsets have to be mirrored as well.
+  const mirror = vrm.meta?.metaVersion === "0" ? 1 : -1;
 
   for (const name of boneNames) {
     const node = vrm.humanoid.getNormalizedBoneNode(name);
@@ -268,7 +271,7 @@ function gestureClip(vrm: VRM, id: ReactionId, definition: GestureDefinition) {
     const values: number[] = [];
     for (const frame of definition.frames) {
       const angles = frame.bones[name] ?? [0, 0, 0];
-      euler.set(angles[0], angles[1], angles[2]);
+      euler.set(mirror * angles[0], angles[1], mirror * angles[2]);
       offset.setFromEuler(euler);
       const value = rest.clone().multiply(offset);
       values.push(value.x, value.y, value.z, value.w);

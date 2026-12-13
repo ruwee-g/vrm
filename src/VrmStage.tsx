@@ -132,12 +132,18 @@ const RELAXED_HAND_ROTATIONS: Array<[VRMHumanBoneName, number, number, number]> 
   ["rightLittleDistal", 0, 0, -0.09],
 ];
 
-const RELAXED_HAND_QUATERNIONS = RELAXED_HAND_ROTATIONS.map(
-  ([name, x, y, z]) => ({
+const handQuaternions = (mirror: number) =>
+  RELAXED_HAND_ROTATIONS.map(([name, x, y, z]) => ({
     name,
-    quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z)),
-  }),
-);
+    quaternion: new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(mirror * x, y, mirror * z),
+    ),
+  }));
+
+// Rotations above are authored for VRM 0.x models. VRM 1.0 skeletons mirror
+// the hands along X, so the same local rotations have to be mirrored too.
+const RELAXED_HAND_QUATERNIONS = handQuaternions(1);
+const MIRRORED_HAND_QUATERNIONS = handQuaternions(-1);
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), max);
@@ -309,6 +315,9 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
     let interactionHoverYaw = 0;
     let interactionHoverUntil = 0;
     let interactionCooldownUntil = 0;
+    // +1 for VRM 0.x models, -1 for VRM 1.0 ones. Poses authored for the
+    // 0.x skeletons have to mirror X/Z rotations on 1.0 models.
+    let rawMirror = 1;
 
     const blinkState = {
       next: 2 + Math.random() * 4,
@@ -497,7 +506,9 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
 
     const relaxHands = (model: VRM) => {
       const humanoid = model.humanoid;
-      for (const { name, quaternion } of RELAXED_HAND_QUATERNIONS) {
+      const relaxed =
+        rawMirror < 0 ? MIRRORED_HAND_QUATERNIONS : RELAXED_HAND_QUATERNIONS;
+      for (const { name, quaternion } of relaxed) {
         const bone = humanoid.getRawBoneNode(name);
         if (bone) bone.quaternion.multiply(quaternion);
       }
@@ -512,7 +523,7 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
     ) => {
       const bone = model.humanoid.getRawBoneNode(name);
       if (!bone) return;
-      reactionEuler.set(x, y, z);
+      reactionEuler.set(rawMirror * x, y, rawMirror * z);
       reactionQuat.setFromEuler(reactionEuler);
       bone.quaternion.multiply(reactionQuat);
     };
@@ -526,9 +537,9 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
     ) => {
       const bone = model.humanoid.getRawBoneNode(name);
       if (!bone) return;
-      bone.position.x += x;
+      bone.position.x += rawMirror * x;
       bone.position.y += y;
-      bone.position.z += z;
+      bone.position.z += rawMirror * z;
     };
 
     const applyStatePose = (model: VRM) => {
@@ -833,12 +844,27 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
     };
 
     const applyPose = (model: VRM) => {
-      model.scene.rotation.y = Math.PI;
       const humanoid = model.humanoid;
-      const leftUpperArm = humanoid.getNormalizedBoneNode("leftUpperArm");
-      const rightUpperArm = humanoid.getNormalizedBoneNode("rightUpperArm");
-      if (leftUpperArm) leftUpperArm.rotation.z = 1.32;
-      if (rightUpperArm) rightUpperArm.rotation.z = -1.32;
+      // VRM 0.x models are authored facing -Z and need a half turn, VRM 1.0
+      // models already face +Z (towards the camera).
+      model.scene.rotation.y = model.meta?.metaVersion === "0" ? Math.PI : 0;
+
+      // Normalized bones are built in world space, so a T-pose arm points
+      // along +X on VRM 1.0 models and along -X on VRM 0.x ones. Pick the
+      // rotation direction from the rest pose instead of hardcoding it.
+      const leftLowerArm = humanoid.getNormalizedBoneNode("leftLowerArm");
+      rawMirror = leftLowerArm && leftLowerArm.position.x > 0 ? -1 : 1;
+      const armBones: Array<[VRMHumanBoneName, VRMHumanBoneName]> = [
+        ["leftUpperArm", "leftLowerArm"],
+        ["rightUpperArm", "rightLowerArm"],
+      ];
+      for (const [upperName, lowerName] of armBones) {
+        const upperArm = humanoid.getNormalizedBoneNode(upperName);
+        if (!upperArm) continue;
+        const lowerArm = humanoid.getNormalizedBoneNode(lowerName);
+        const sign = lowerArm && lowerArm.position.x > 0 ? -1 : 1;
+        upperArm.rotation.z = sign * 1.32;
+      }
     };
 
     const handleLoaded = (gltf: GLTF, token: number) => {

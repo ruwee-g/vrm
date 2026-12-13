@@ -57,7 +57,8 @@ async function renderPreview(buffer: ArrayBuffer): Promise<string> {
   scene.add(keyLight);
 
   const model = vrm.scene;
-  model.rotation.y = Math.PI;
+  // VRM 0.x models are authored facing -Z, VRM 1.0 models face +Z.
+  model.rotation.y = vrm.meta?.metaVersion === "0" ? Math.PI : 0;
   scene.add(model);
   vrm.update(0);
 
