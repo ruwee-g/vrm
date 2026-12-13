@@ -1,15 +1,15 @@
 {
-  "version": "0.1.1-alpha.3",
-  "notes": "Alpha release with a fresh look and smarter controls.\n\n- Redesigned settings window and sidebar with a new dark theme and branding.\n- New duotone navigation icons across the app.\n- All navbar menus - backgrounds, scenes, outfits, characters, reactions, groups and display mode - now share the same dark glass style with smooth animations.\n- New power menu: switch between API and local AI, see live status, start or stop the local model, and quit the app in one click.\n- Smarter menu placement: opens to the right when there is room and flips left only at the screen edge.\n- Pressing the same navbar button again closes its menu.\n- AI mode stays in sync between the power menu and settings.\n- Updated English and Russian translations.\n",
-  "pub_date": "2026-12-13T00:24:41.539Z",
+  "version": "0.1.1-alpha.4",
+  "notes": "Model compatibility update.\n\n- VRM 1.0 avatars now stand facing the camera instead of turning away.\n- Arms rest naturally at the sides for both VRM 0.x and VRM 1.0 models.\n- Finger poses, idle motion and reaction gestures look correct on VRM 1.0 models.\n- Model previews render from the front for VRM 1.0 files.\n\nVRM 0.x models keep working exactly as before.\n",
+  "pub_date": "2026-12-13T01:35:06.916Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUFBUdWxieEg0SXpRK2hiV1YyaUVNc3NVYUN6cnFQZW5ycEE0KzZrR1h2S2loek9MZWt3VEFPVGdNaFJXNkVZZjdMTlpZL1dUV3V6bEFkN0NHK0l2M2dFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTIxMzcyCWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYS5hcHAudGFyLmd6CXZlcnNpb246MC4xLjEtYWxwaGEuMwp5OHhRVk1EZE9yQkxhVDV0RjBLU004anhzNUtHQm5pL296dkFnQkx3enZGN1BkY29QOGxHR3RLVng2QlBLVDh5TGlJc1hkbW5FZThFejdXS1lZUlBCdz09Cg==",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.3/LiveCompanion.Alpha.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEF5c2JRS21CcHUxUlZiYzNOUUZaVVVBWUgxU0FBbU1DVTFucjVxQ0gwMDJIaUpHT0ZhaDMvUFRTRW9ncE0ycEpTNkovc1MzTm9MOTBSc1VFZHh4Znc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTI1NjAyCWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYS5hcHAudGFyLmd6CXZlcnNpb246MC4xLjEtYWxwaGEuNApzSm1zcnI3RndvYk1nem5MbjI5Z0FBbGxEMGFid3FHRWtwU3c4UEtLaWFEOU5nOUNxcDlRQnZtczRuV0VkQXR4RXk2SnN2cldwdGZidnRjZXUrQmdBZz09Cg==",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.4/LiveCompanion.Alpha.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEFaNExvY0hZWDE4OGRLZE5YWGpIaE96UWpSZlU4MmZhNlpVRVNIZ0xQNDJsalVnNEdFd2JsYXkxWlNXV0U0Q2E0T1NGbkVsQVpickpGVVlaYW1TUHdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTIxNDYyCWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYV8wLjEuMS1hbHBoYS4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMS1hbHBoYS4zCkN2SzVXTE9rVGxuQVUxOC9uSnZxUmFBSUxNOHkxWnlSVTV5cEo5MDFDbjJOWTc2WDNNM0grVkNMeVFhWHRoeUlTL2hGN0dKVUl5SVAxSFVOQmNjQ0NBPT0K",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.3/LiveCompanion.Alpha_0.1.1-alpha.3_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEdmbXJIUGhmak9uVmFRZEVrZDBkZnpyNE1wNjl1dHlUWWFlY1FXNFM0MW9RT1hjVVJ0YjlmN2pkelBDYi8vTE52ZWFPTVkxQmh3OXJtS2NZVUd3RVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTI1Njg3CWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYV8wLjEuMS1hbHBoYS40X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMS1hbHBoYS40CkQycElTbW9GOXNPci9QWlJ2c3YzU0JOUkY5ekg0dll0TTlkQ0hqa3B5OWw1b242R1Vrbmd4a0tXM2h3bmRLbmpTV2NuSTlxSmU2N1lLckUwYmc0U0JBPT0K",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.4/LiveCompanion.Alpha_0.1.1-alpha.4_x64-setup.exe"
     }
   }
 }
