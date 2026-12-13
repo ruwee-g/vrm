@@ -23,10 +23,16 @@ env:
   NODE_VERSION: "22"
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
   RELEASE_NOTES: |
-    Alpha release with scene/time-of-day selection, fixed app icon, universal GGUF launcher,
-    recommended model catalog, resumable model downloads, and Windows x64 support.
-    Windows alpha: chat, GGUF models, TTS, notifications, and screenshots.
-    System audio and local Parakeet STT are not available on Windows yet.
+    Alpha release with a fresh look and smarter controls.
+
+    - Redesigned settings window and sidebar with a new dark theme and branding.
+    - New duotone navigation icons across the app.
+    - All navbar menus - backgrounds, scenes, outfits, characters, reactions, groups and display mode - now share the same dark glass style with smooth animations.
+    - New power menu: switch between API and local AI, see live status, start or stop the local model, and quit the app in one click.
+    - Smarter menu placement: opens to the right when there is room and flips left only at the screen edge.
+    - Pressing the same navbar button again closes its menu.
+    - AI mode stays in sync between the power menu and settings.
+    - Updated English and Russian translations.
 
 jobs:
   create-release:
