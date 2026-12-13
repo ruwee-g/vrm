@@ -35,3 +35,6 @@ src-tauri/target/
 .tauri/
 .env
 .env.*
+
+# Local product notes (not published)
+MARKETING.md
