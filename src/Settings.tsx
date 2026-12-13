@@ -395,8 +395,7 @@ type SectionId =
   | "group"
   | "memory"
   | "speech"
-  | "tts"
-  | "credits";
+  | "tts";
 
 const SECTIONS: Array<{
   id: SectionId;
@@ -457,11 +456,6 @@ const SECTIONS: Array<{
     id: "tts",
     labelKey: "settings.nav.tts",
     descriptionKey: "settings.nav.ttsDescription",
-  },
-  {
-    id: "credits",
-    labelKey: "settings.nav.credits",
-    descriptionKey: "settings.nav.creditsDescription",
   },
 ];
 
@@ -3497,7 +3491,6 @@ export default function Settings() {
                 ? t("settings.version", { version: appVersion })
                 : t("settings.versionLoading")}
             </span>
-            <span className="settings-footer-credits">{t("settings.nav.credits")}</span>
             <button
               type="button"
               className="settings-footer-link"
@@ -6203,25 +6196,6 @@ export default function Settings() {
             </div>
           )}
 
-          {section === "credits" && (
-            <div className="settings-stack">
-              <Card className="settings-characters-general">
-                <div className="settings-card-toolbar">
-                  <span className="settings-card-heading">
-                    {t("settings.credits.title")}
-                  </span>
-                </div>
-                <div className="settings-credits">
-                  <p>Character animation credits to pixiv Inc.&apos;s VRoid Project</p>
-                  <p>キャラクターアニメーション: ピクシブ株式会社 VRoidプロジェクト</p>
-                  <p>{t("settings.credits.idle")}</p>
-                  <p>{t("settings.credits.speech")}</p>
-                  <p>{t("settings.credits.parakeet")}</p>
-                  <p>{t("settings.credits.tts")}</p>
-                </div>
-              </Card>
-            </div>
-          )}
         </div>
       </main>
 

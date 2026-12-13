@@ -118,34 +118,6 @@ const GESTURES: Partial<Record<ReactionId, GestureDefinition>> = {
       { time: 2.8, bones: {} },
     ],
   },
-  angry: {
-    duration: 2.2,
-    frames: [
-      { time: 0, bones: {} },
-      {
-        time: 0.28,
-        bones: {
-          chest: [0.03, 0, 0],
-          head: [0.055, 0, 0],
-        },
-      },
-      {
-        time: 0.75,
-        bones: {
-          chest: [0.025, 0, 0],
-          head: [0.045, 0, 0],
-        },
-      },
-      {
-        time: 1.2,
-        bones: {
-          chest: [0.025, 0, 0],
-          head: [0.05, 0, 0],
-        },
-      },
-      { time: 2.2, bones: {} },
-    ],
-  },
   smug: {
     duration: 3,
     frames: [
@@ -204,46 +176,6 @@ const GESTURES: Partial<Record<ReactionId, GestureDefinition>> = {
       },
       { time: 2.6, bones: {} },
       { time: 3.2, bones: {} },
-    ],
-  },
-  // A short respectful bow. Wave keeps the VRMA greeting animation, so the two
-  // reactions are visually distinct.
-  greeting: {
-    duration: 2.7,
-    frames: [
-      { time: 0, bones: {} },
-      {
-        time: 0.4,
-        bones: {
-          spine: [0.03, 0, 0],
-          chest: [0.06, 0, 0],
-          upperChest: [0.02, 0, 0],
-          head: [0.06, 0, 0],
-          leftUpperArm: [0.06, 0, 0.08],
-          rightUpperArm: [0.06, 0, -0.08],
-          leftLowerArm: [-0.12, 0, 0],
-          rightLowerArm: [-0.12, 0, 0],
-        },
-      },
-      {
-        time: 1.1,
-        bones: {
-          spine: [0.03, 0, 0],
-          chest: [0.06, 0, 0],
-          upperChest: [0.02, 0, 0],
-          head: [0.06, 0, 0],
-          leftUpperArm: [0.06, 0, 0.08],
-          rightUpperArm: [0.06, 0, -0.08],
-        },
-      },
-      {
-        time: 1.8,
-        bones: {
-          chest: [0.015, 0, 0],
-          head: [0.02, 0, 0],
-        },
-      },
-      { time: 2.7, bones: {} },
     ],
   },
 };

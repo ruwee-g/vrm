@@ -503,17 +503,6 @@ export const settingsEn = {
   "settings.tts.badge.unavailable": "unavailable: download the model",
   "settings.tts.badge.available": "available",
 
-  "settings.credits.title": "Credits",
-  "settings.credits.description": "Projects and licenses.",
-  "settings.credits.idle":
-    "Idle: pixiv/ChatVRM (MIT). Extra animations: tk256ailab/vrm-viewer (MIT).",
-  "settings.credits.speech":
-    "Local speech recognition: CrispASR (MIT), ggml and Silero under their project licenses.",
-  "settings.credits.parakeet":
-    "parakeet-redux-GGUF model: cstr, CC BY 4.0.",
-  "settings.credits.tts":
-    "Local voiceover: Chatterbox Turbo GGUF (MIT), ggml-org.",
-
   "settings.crop.backgroundAria": "Background crop",
   "settings.crop.backgroundTitle": "Background crop",
   "settings.crop.avatarAria": "Avatar crop",
@@ -1037,17 +1026,6 @@ export const settingsRu: Record<keyof typeof settingsEn, string> = {
   "settings.tts.badge.unsupported": "модель не поддерживает",
   "settings.tts.badge.unavailable": "недоступно: скачайте модель",
   "settings.tts.badge.available": "доступно",
-
-  "settings.credits.title": "Благодарности",
-  "settings.credits.description": "Проекты и лицензии.",
-  "settings.credits.idle":
-    "Idle: pixiv/ChatVRM (MIT). Дополнительные анимации: tk256ailab/vrm-viewer (MIT).",
-  "settings.credits.speech":
-    "Локальное распознавание речи: CrispASR (MIT), ggml и Silero — по лицензиям проекта.",
-  "settings.credits.parakeet":
-    "Модель parakeet-redux-GGUF: cstr, CC BY 4.0.",
-  "settings.credits.tts":
-    "Локальная озвучка: Chatterbox Turbo GGUF (MIT), ggml-org.",
 
   "settings.crop.backgroundAria": "Обрезка фона",
   "settings.crop.backgroundTitle": "Обрезка фона",

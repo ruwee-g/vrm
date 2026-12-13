@@ -13,6 +13,14 @@ export const REACTION_IDS = [
   "shoot",
   "think",
   "neutral",
+  "disagree",
+  "notice",
+  "curiosity",
+  "embarrassed",
+  "gratitude",
+  "optimism",
+  "pride",
+  "relief",
 ] as const;
 
 export type ReactionId = (typeof REACTION_IDS)[number];
@@ -74,10 +82,11 @@ export const REACTIONS: Record<ReactionId, ReactionConfig> = {
   angry: {
     expressions: ["angry"],
     expressionWeight: 0.85,
-    duration: 2.2,
+    animationUrl: "/animations/reaction_angry.vrma",
+    duration: 3.9,
     gazeYaw: 0,
-    gazePitch: 1,
-    pose: pose({ chestPitch: 0.025 }),
+    gazePitch: 0,
+    pose: pose({}),
   },
   smug: {
     expressions: ["relaxed"],
@@ -90,16 +99,17 @@ export const REACTIONS: Record<ReactionId, ReactionConfig> = {
   greeting: {
     expressions: ["happy"],
     expressionWeight: 0.85,
-    duration: 2.7,
+    animationUrl: "/animations/reaction_greeting.vrma",
+    duration: 3.7,
     gazeYaw: 0,
-    gazePitch: 2,
+    gazePitch: 0,
     pose: pose({}),
   },
   wave: {
     expressions: ["happy"],
     expressionWeight: 0.9,
-    animationUrl: "/animations/VRMA_02.vrma",
-    duration: 2.6,
+    animationUrl: "/animations/reaction_wave.vrma",
+    duration: 3.5,
     gazeYaw: 0,
     gazePitch: 0,
     pose: pose({}),
@@ -107,8 +117,8 @@ export const REACTIONS: Record<ReactionId, ReactionConfig> = {
   peace: {
     expressions: ["happy"],
     expressionWeight: 0.6,
-    animationUrl: "/animations/VRMA_03.vrma",
-    duration: 2.4,
+    animationUrl: "/animations/reaction_peace.vrma",
+    duration: 3,
     gazeYaw: 0,
     gazePitch: 0,
     pose: pose({}),
@@ -165,6 +175,81 @@ export const REACTIONS: Record<ReactionId, ReactionConfig> = {
     gazePitch: 0,
     pose: pose({}),
   },
+  // Full-body clips below are baked from the asset pack by
+  // scripts/bake-animations.mjs. Durations are the clip length plus the fade
+  // window, so the pose holds briefly before it blends back to idle.
+  disagree: {
+    expressions: ["angry"],
+    expressionWeight: 0.4,
+    animationUrl: "/animations/reaction_disagree.vrma",
+    duration: 3,
+    gazeYaw: 0,
+    gazePitch: 0,
+    pose: pose({}),
+  },
+  notice: {
+    expressions: ["surprised"],
+    expressionWeight: 0.5,
+    animationUrl: "/animations/reaction_notice.vrma",
+    duration: 4.3,
+    gazeYaw: 0,
+    gazePitch: 0,
+    pose: pose({}),
+  },
+  curiosity: {
+    expressions: ["relaxed"],
+    expressionWeight: 0.45,
+    animationUrl: "/animations/reaction_curiosity.vrma",
+    duration: 4.3,
+    gazeYaw: 0,
+    gazePitch: 0,
+    pose: pose({}),
+  },
+  embarrassed: {
+    expressions: ["sad", "lookDown"],
+    expressionWeight: 0.65,
+    animationUrl: "/animations/reaction_embarrassed.vrma",
+    duration: 5.5,
+    gazeYaw: 0,
+    gazePitch: 0,
+    pose: pose({}),
+  },
+  gratitude: {
+    expressions: ["happy"],
+    expressionWeight: 0.7,
+    animationUrl: "/animations/reaction_gratitude.vrma",
+    duration: 3.1,
+    gazeYaw: 0,
+    gazePitch: 0,
+    pose: pose({}),
+  },
+  optimism: {
+    expressions: ["happy"],
+    expressionWeight: 0.8,
+    animationUrl: "/animations/reaction_optimism.vrma",
+    duration: 2.9,
+    gazeYaw: 0,
+    gazePitch: 0,
+    pose: pose({}),
+  },
+  pride: {
+    expressions: ["relaxed"],
+    expressionWeight: 0.6,
+    animationUrl: "/animations/reaction_pride.vrma",
+    duration: 2.4,
+    gazeYaw: 0,
+    gazePitch: 0,
+    pose: pose({}),
+  },
+  relief: {
+    expressions: ["relaxed"],
+    expressionWeight: 0.6,
+    animationUrl: "/animations/reaction_relief.vrma",
+    duration: 3.1,
+    gazeYaw: 0,
+    gazePitch: 0,
+    pose: pose({}),
+  },
 };
 
 export const REACTION_LABELS: Record<ReactionId, string> = {
@@ -182,6 +267,14 @@ export const REACTION_LABELS: Record<ReactionId, string> = {
   shoot: "Finger gun",
   think: "Thoughtful",
   neutral: "Neutral",
+  disagree: "Disagreement",
+  notice: "Interest",
+  curiosity: "Curiosity",
+  embarrassed: "Embarrassment",
+  gratitude: "Gratitude",
+  optimism: "Optimism",
+  pride: "Pride",
+  relief: "Relief",
 };
 
 const ALIASES: Record<string, ReactionId> = {
@@ -214,6 +307,26 @@ const ALIASES: Record<string, ReactionId> = {
   pensive: "think",
   idle: "neutral",
   normal: "neutral",
+  disagreement: "disagree",
+  disagreeing: "disagree",
+  annoyance: "disagree",
+  annoyed: "disagree",
+  interest: "notice",
+  interested: "notice",
+  attentive: "notice",
+  curious: "curiosity",
+  embarrassment: "embarrassed",
+  shame: "embarrassed",
+  shy: "embarrassed",
+  thanks: "gratitude",
+  thank_you: "gratitude",
+  grateful: "gratitude",
+  hopeful: "optimism",
+  hope: "optimism",
+  salute: "optimism",
+  proud: "pride",
+  relieved: "relief",
+  sigh: "relief",
 };
 
 export const REACTION_PROMPT_HINT = `At the end of every reply, add exactly one tag on its own line:
@@ -222,7 +335,7 @@ export const REACTION_PROMPT_HINT = `At the end of every reply, add exactly one 
 Allowed values:
 ${REACTION_IDS.map((id) => `${id} — ${REACTION_LABELS[id].toLowerCase()}`).join("\n")}
 
-Choose the tag that matches the tone of the line: joy, surprise, sadness, anger, smugness, and thoughtfulness should each get the matching tag. Use neutral only for calm, neutral lines. Always add the tag, even if it matches the previous one. Write nothing after the tag. The tag is not part of the visible reply.`;
+Choose the tag that matches the tone of the line: joy, surprise, sadness, anger, smugness, thoughtfulness, disagreement, interest, curiosity, embarrassment, gratitude, optimism, pride and relief should each get the matching tag. Use neutral only for calm, neutral lines. Always add the tag, even if it matches the previous one. Write nothing after the tag. The tag is not part of the visible reply.`;
 
 export function normalizeReaction(value: string): ReactionId | null {
   const key = value.trim().toLowerCase();

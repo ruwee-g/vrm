@@ -42,6 +42,14 @@ export const ru: Record<TranslationKey, string> = {
   "reaction.shoot": "Выстрел",
   "reaction.think": "Задумчивость",
   "reaction.neutral": "Нейтрально",
+  "reaction.disagree": "Несогласие",
+  "reaction.notice": "Интерес",
+  "reaction.curiosity": "Любопытство",
+  "reaction.embarrassed": "Смущение",
+  "reaction.gratitude": "Благодарность",
+  "reaction.optimism": "Оптимизм",
+  "reaction.pride": "Гордость",
+  "reaction.relief": "Облегчение",
   "reaction.close": "Закрыть панель эмоций",
   "reaction.hint":
     "Нажми эмоцию, чтобы посмотреть анимацию. В чате сообщения не добавляются.",
@@ -198,9 +206,6 @@ export const ru: Record<TranslationKey, string> = {
   "settings.nav.tts": "Озвучка",
   "settings.nav.ttsDescription":
     "Локальный Chatterbox Turbo и голос по образцу.",
-  "settings.nav.credits": "Благодарности",
-  "settings.nav.creditsDescription":
-    "Проекты и лицензии, используемые в приложении.",
 
   "settings.badge.parakeetReady": "Parakeet готов",
   "settings.badge.parakeetUnavailable": "Parakeet недоступен",

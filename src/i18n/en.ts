@@ -41,6 +41,14 @@ export const en = {
   "reaction.shoot": "Finger gun",
   "reaction.think": "Thoughtful",
   "reaction.neutral": "Neutral",
+  "reaction.disagree": "Disagreement",
+  "reaction.notice": "Interest",
+  "reaction.curiosity": "Curiosity",
+  "reaction.embarrassed": "Embarrassment",
+  "reaction.gratitude": "Gratitude",
+  "reaction.optimism": "Optimism",
+  "reaction.pride": "Pride",
+  "reaction.relief": "Relief",
   "reaction.close": "Close emotions panel",
   "reaction.hint":
     "Tap an emotion to preview the animation. Nothing is added to the chat.",
@@ -198,9 +206,6 @@ export const en = {
   "settings.nav.tts": "Voiceover",
   "settings.nav.ttsDescription":
     "Local Chatterbox Turbo and reference-based voice.",
-  "settings.nav.credits": "Credits",
-  "settings.nav.creditsDescription":
-    "Projects and licenses used by the app.",
 
   "settings.badge.parakeetReady": "Parakeet ready",
   "settings.badge.parakeetUnavailable": "Parakeet unavailable",

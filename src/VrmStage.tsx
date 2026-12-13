@@ -283,6 +283,7 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
     let loadToken = 0;
     let mixer: THREE.AnimationMixer | null = null;
     let danceAction: THREE.AnimationAction | null = null;
+    let fullBodyAction: THREE.AnimationAction | null = null;
     let actionsByUrl = new Map<string, THREE.AnimationAction>();
     let gestureActions = new Map<ReactionId, THREE.AnimationAction>();
     let actionWeights = new Map<
@@ -335,6 +336,7 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
     };
     const reactionEuler = new THREE.Euler();
     const reactionQuat = new THREE.Quaternion();
+    const relaxScratch = new THREE.Quaternion();
 
     const animationsPromise = Promise.all(
       ALL_ANIMATION_URLS.map(async (url) => {
@@ -364,9 +366,11 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
     const playAction = (url: string) => {
       const action = actionsByUrl.get(url);
       if (!action) {
+        fullBodyAction = null;
         releaseAction();
         return;
       }
+      fullBodyAction = action;
       action.reset().play();
       for (const [candidate, state] of actionWeights) {
         state.target = candidate === action ? 1 : 0;
@@ -376,6 +380,7 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
     const playGesture = (id: ReactionId) => {
       const action = gestureActions.get(id);
       if (!action) return false;
+      fullBodyAction = null;
       action.reset().play();
       for (const [candidate, state] of actionWeights) {
         state.target = candidate === action ? 1 : 0;
@@ -504,13 +509,23 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
       }
     };
 
-    const relaxHands = (model: VRM) => {
+    // Relaxed hand curls are authored on top of the rest pose, so they must not
+    // be applied while a baked full-body clip owns the fingers (a peace sign
+    // would otherwise turn into a fist). Fade them out by the clip's weight.
+    const relaxHands = (model: VRM, weight: number) => {
+      if (weight <= 0.001) return;
       const humanoid = model.humanoid;
       const relaxed =
         rawMirror < 0 ? MIRRORED_HAND_QUATERNIONS : RELAXED_HAND_QUATERNIONS;
       for (const { name, quaternion } of relaxed) {
         const bone = humanoid.getRawBoneNode(name);
-        if (bone) bone.quaternion.multiply(quaternion);
+        if (!bone) continue;
+        if (weight >= 0.999) {
+          bone.quaternion.multiply(quaternion);
+        } else {
+          relaxScratch.identity().slerp(quaternion, weight);
+          bone.quaternion.multiply(relaxScratch);
+        }
       }
     };
 
@@ -785,6 +800,7 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
         gestureActions = new Map();
         actionWeights = new Map();
         danceAction = null;
+        fullBodyAction = null;
 
         for (const [id, clip] of createReactionGestureClips(model)) {
           const action = mixer.clipAction(clip);
@@ -1076,7 +1092,10 @@ const VrmStage = forwardRef<VrmStageHandle, VrmStageProps>(function VrmStage(
       if (vrm) {
         applyProceduralMotion(vrm, delta, settings);
         applyStatePose(vrm);
-        relaxHands(vrm);
+        const fullBodyWeight = fullBodyAction
+          ? (actionWeights.get(fullBodyAction)?.value ?? 0)
+          : 0;
+        relaxHands(vrm, 1 - fullBodyWeight);
       }
       renderer.render(scene, camera);
     };
