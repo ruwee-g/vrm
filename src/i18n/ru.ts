@@ -82,8 +82,19 @@ export const ru: Record<TranslationKey, string> = {
   "crop.cancel": "Отмена",
   "crop.apply": "Применить",
 
-  "power.start": "Запустить",
-  "power.startWithoutAi": "Запустить без ИИ",
+  "power.mode.api": "API",
+  "power.mode.local": "Локальный ИИ",
+  "power.status.apiOn": "API работает",
+  "power.status.apiOff": "API выключен",
+  "power.status.apiUnconfigured": "API не настроен",
+  "power.status.localOn": "Локальный ИИ работает",
+  "power.status.localOff": "Локальный ИИ выключен",
+  "power.status.localStarting": "Локальный ИИ загружается…",
+  "power.status.localStopping": "Локальный ИИ выключается…",
+  "power.status.localError": "Ошибка локального ИИ",
+  "power.enableLocal": "Включить локальный ИИ",
+  "power.disableLocal": "Выключить локальный ИИ",
+  "power.quit": "Закрыть приложение",
 
   "resize.windowHeight": "Изменить высоту окна",
   "resize.chatWidth": "Изменить ширину чата",
@@ -155,14 +166,16 @@ export const ru: Record<TranslationKey, string> = {
   "settings.dataFolderError": "Не удалось открыть папку",
   "settings.version": "Версия {version}",
   "settings.versionLoading": "Версия …",
-  "settings.sectionHeader.model": "Модель и API",
+  "settings.sectionHeader.model": "Локальный ИИ",
 
   "settings.nav.general": "Общее",
   "settings.nav.generalDescription":
     "Внешний вид, запуск и поведение приложения.",
-  "settings.nav.model": "Модель",
-  "settings.nav.modelDescription": "Локальная модель и подключение к API.",
-  "settings.nav.vrm": "VRM модели",
+  "settings.nav.model": "Локальный ИИ",
+  "settings.nav.modelDescription": "Локальная модель и параметры генерации.",
+  "settings.nav.api": "API",
+  "settings.nav.apiDescription": "Подключение по OpenAI-совместимому API.",
+  "settings.nav.vrm": "3D-модели",
   "settings.nav.vrmDescription":
     "Библиотека моделей. Загружайте сколько угодно и закрепляйте за персонажами.",
   "settings.nav.backgrounds": "Фоны",
@@ -176,10 +189,10 @@ export const ru: Record<TranslationKey, string> = {
   "settings.nav.group": "Беседа",
   "settings.nav.groupDescription":
     "Правила совместного диалога двух персонажей.",
-  "settings.nav.memory": "Память",
+  "settings.nav.memory": "ИИ-память",
   "settings.nav.memoryDescription":
     "Долговременные факты о вас и каждом персонаже.",
-  "settings.nav.speech": "Речь",
+  "settings.nav.speech": "Речь в текст",
   "settings.nav.speechDescription":
     "Микрофон, движки распознавания и проверка.",
   "settings.nav.tts": "Озвучка",

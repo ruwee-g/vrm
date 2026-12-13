@@ -649,7 +649,7 @@ fn default_chat_width() -> u16 {
 }
 
 fn default_theme() -> String {
-    "light".to_string()
+    "dark".to_string()
 }
 
 /// Settings written before localization existed have no `uiLanguage` field.
@@ -1895,6 +1895,11 @@ fn open_data_dir(app: AppHandle) -> Result<(), String> {
     app.opener()
         .open_path(dir.to_string_lossy().to_string(), None::<&str>)
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -4568,6 +4573,7 @@ pub fn run() {
             write_theme,
             write_ui_language,
             open_data_dir,
+            quit_app,
             set_active_character,
             read_characters,
             write_characters,

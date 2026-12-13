@@ -166,6 +166,7 @@ export const settingsEn = {
   "settings.model.notice.emptyReply": "empty reply",
 
   "settings.vrm.title": "Model library",
+  "settings.vrm.renameTitle": "Rename model",
   "settings.vrm.preparing": "Preparing preview {done}/{total}…",
   "settings.vrm.builtin": "Base model",
   "settings.vrm.noPreview": "No preview",
@@ -242,6 +243,8 @@ export const settingsEn = {
   "settings.characters.chooseModel": "Select",
   "settings.characters.noModels":
     "No pinned models — the base model is used.",
+  "settings.characters.availableModels": "Available models",
+  "settings.characters.availableBackgrounds": "Available backgrounds",
   "settings.characters.attachModel": "Attach model…",
   "settings.characters.backgrounds": "Backgrounds",
   "settings.characters.defaultBgTitle": "Default grey",
@@ -260,6 +263,8 @@ export const settingsEn = {
   "settings.characters.fallbackName": "the character",
   "settings.characters.confirmClear":
     "Delete the entire chat history for “{name}”?",
+  "settings.characters.confirmDelete":
+    "Delete “{name}” permanently? This cannot be undone.",
   "settings.characters.notice.cleared": "Chat history cleared",
   "settings.characters.notice.clearFailed": "Couldn't clear the chat",
   "settings.characters.error.imageRequired": "An image file is required",
@@ -691,6 +696,7 @@ export const settingsRu: Record<keyof typeof settingsEn, string> = {
   "settings.model.notice.emptyReply": "пустой ответ",
 
   "settings.vrm.title": "Библиотека моделей",
+  "settings.vrm.renameTitle": "Переименовать модель",
   "settings.vrm.preparing": "Готовим превью {done}/{total}…",
   "settings.vrm.builtin": "Базовая модель",
   "settings.vrm.noPreview": "Нет превью",
@@ -768,6 +774,8 @@ export const settingsRu: Record<keyof typeof settingsEn, string> = {
   "settings.characters.chooseModel": "Выбрать",
   "settings.characters.noModels":
     "Нет закреплённых моделей — используется базовая.",
+  "settings.characters.availableModels": "Доступные модели",
+  "settings.characters.availableBackgrounds": "Доступные фоны",
   "settings.characters.attachModel": "Прикрепить модель…",
   "settings.characters.backgrounds": "Фоны",
   "settings.characters.defaultBgTitle": "Стандартный серый",
@@ -786,6 +794,8 @@ export const settingsRu: Record<keyof typeof settingsEn, string> = {
   "settings.characters.fallbackName": "персонажа",
   "settings.characters.confirmClear":
     "Полностью удалить историю чата «{name}»?",
+  "settings.characters.confirmDelete":
+    "Удалить «{name}» навсегда? Это действие нельзя отменить.",
   "settings.characters.notice.cleared": "История чата очищена",
   "settings.characters.notice.clearFailed": "Не удалось очистить чат",
   "settings.characters.error.imageRequired": "Нужен файл изображения",

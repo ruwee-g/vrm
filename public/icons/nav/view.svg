@@ -1,15 +1,10 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg width="24px" height="24px" viewBox="0 0 24 24" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-    <title>Group</title>
-    <g id="Page-1" stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
-        <g id="Group" transform="translate(1, 1)">
-            <path d="M11,13 C13.209,13 15,11.2091 15,9 C15,6.7909 13.209,5 11,5 C8.791,5 7,6.7909 7,9 C7,11.2091 8.791,13 11,13 Z" id="Path" fill="#343330" opacity="0.2"></path>
-            <polyline id="Path" stroke="#343330" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="17.5 0 22 0 22 4.5"></polyline>
-            <polyline id="Path" stroke="#343330" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="17.5 22 22 22 22 17.5"></polyline>
-            <polyline id="Path" stroke="#343330" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="4.5 22 0 22 0 17.5"></polyline>
-            <polyline id="Path" stroke="#343330" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="4.5 0 0 0 0 4.5"></polyline>
-            <path d="M11,13 C13.209,13 15,11.2091 15,9 C15,6.7909 13.209,5 11,5 C8.791,5 7,6.7909 7,9 C7,11.2091 8.791,13 11,13 Z" id="Path" stroke="#343330" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
-            <path d="M5,16 C5.699,15.0685 6.604,14.3125 7.646,13.7918 C8.687,13.2711 9.836,13 11,13 C12.164,13 13.313,13.2711 14.354,13.7918 C15.396,14.3125 16.301,15.0685 17,16" id="Path" stroke="#343330" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
-        </g>
-    </g>
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g transform="translate(12 12) scale(0.98) translate(-12 -12)">
+<circle cx="12" cy="9" r="3" fill="#222222"/>
+<path d="M17.4514 15.9084C17.5088 16.0121 17.4793 16.1415 17.3843 16.2125C15.8828 17.3352 14.0191 18 12.0001 18C9.98102 18 8.11725 17.3351 6.61576 16.2124C6.52078 16.1414 6.49125 16.0121 6.54868 15.9083C7.49884 14.1915 9.58245 13 12 13C14.4176 13 16.5012 14.1915 17.4514 15.9084Z" fill="#7E869E" fill-opacity="0.3" stroke="#222222" stroke-opacity="0.4" stroke-width="1.2"/>
+<path d="M17.5 3.5H17.7C19.4913 3.5 20.387 3.5 20.9435 4.0565C21.5 4.61299 21.5 5.50866 21.5 7.3V7.5" stroke-width="1.4" stroke-linecap="round" stroke="#222222"/>
+<path d="M17.5 20.5H17.7C19.4913 20.5 20.387 20.5 20.9435 19.9435C21.5 19.387 21.5 18.4913 21.5 16.7V16.5" stroke-width="1.4" stroke-linecap="round" stroke="#222222"/>
+<path d="M6.5 3.5H6.3C4.50866 3.5 3.61299 3.5 3.0565 4.0565C2.5 4.61299 2.5 5.50866 2.5 7.3V7.5" stroke-width="1.4" stroke-linecap="round" stroke="#222222"/>
+<path d="M6.5 20.5H6.3C4.50866 20.5 3.61299 20.5 3.0565 19.9435C2.5 19.387 2.5 18.4913 2.5 16.7V16.5" stroke-width="1.4" stroke-linecap="round" stroke="#222222"/>
+</g>
 </svg>

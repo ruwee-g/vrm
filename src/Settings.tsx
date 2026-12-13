@@ -10,7 +10,6 @@ import {
 import {
   CAPTURE_ERROR_KEYS,
   SpeechCaptureError,
-  isLocalSpeechSupported,
   LocalMicRecorder,
   type LocalCaptureStats,
 } from "./localSpeech";
@@ -21,7 +20,7 @@ import {
   type Recognition,
 } from "./speech";
 import { IS_PRERELEASE } from "./channel";
-import { applyTheme, isTheme, listenThemeChanges, writeTheme } from "./theme";
+import { applyTheme, isTheme, listenThemeChanges } from "./theme";
 import { useT, useUiLanguage, writeUiLanguage } from "./uiLanguage";
 import type { TranslationKey, UiLanguage } from "./i18n";
 import {
@@ -131,7 +130,6 @@ import {
   type GroupChatInfo,
   type GroupResponseLength,
   type GroupSettings,
-  type IdleIntensity,
   type KvCache,
   type MemorySettings,
   type ModelMode,
@@ -389,6 +387,7 @@ function PromptTokenCount({ value }: { value: string }) {
 type SectionId =
   | "general"
   | "model"
+  | "api"
   | "vrm"
   | "backgrounds"
   | "characters"
@@ -413,6 +412,11 @@ const SECTIONS: Array<{
     id: "model",
     labelKey: "settings.nav.model",
     descriptionKey: "settings.nav.modelDescription",
+  },
+  {
+    id: "api",
+    labelKey: "settings.nav.api",
+    descriptionKey: "settings.nav.apiDescription",
   },
   {
     id: "vrm",
@@ -460,6 +464,17 @@ const SECTIONS: Array<{
     descriptionKey: "settings.nav.creditsDescription",
   },
 ];
+
+const GROUP_1_IDS: SectionId[] = [
+  "general",
+  "model",
+  "api",
+  "speech",
+  "tts",
+  "memory",
+  "group",
+];
+const GROUP_2_IDS: SectionId[] = ["characters", "vrm", "persona"];
 
 const NOTIFICATION_STATUS_KEYS: Record<NotificationPermissionState, TranslationKey> = {
   granted: "settings.general.notifications.statusGranted",
@@ -538,34 +553,6 @@ function Button({
   return (
     <button type="button" {...props} className={`settings-button is-${variant} ${className}`}>
       {children}
-    </button>
-  );
-}
-
-function Switch({
-  checked,
-  onChange,
-  label,
-  disabled = false,
-  small = false,
-}: {
-  checked: boolean;
-  onChange: (value: boolean) => void;
-  label: string;
-  disabled?: boolean;
-  small?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`settings-switch${checked ? " is-on" : ""}${small ? " is-small" : ""}`}
-    >
-      <span className="settings-switch-knob" />
     </button>
   );
 }
@@ -755,54 +742,30 @@ function TtsModelDropdown({
   );
 }
 
-function InlineToggle({
-  label,
-  checked,
-  onChange,
-  disabled = false,
-  note,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (value: boolean) => void;
-  disabled?: boolean;
-  note?: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className="settings-inline-toggle"
-    >
-      <SwitchTrack checked={checked} small />
-      <span>{label}</span>
-      {note && <span className="settings-note">{note}</span>}
-    </button>
-  );
-}
-
 function Segmented<T extends string>({
   values,
   value,
   onChange,
   labels,
+  disabled = false,
 }: {
   values: T[];
   value: T;
   onChange: (next: T) => void;
   labels?: Partial<Record<T, string>>;
+  disabled?: boolean;
 }) {
   return (
-    <div className="settings-segmented" role="group">
+    <div
+      className={`settings-segmented${disabled ? " is-disabled" : ""}`}
+      role="group"
+    >
       {values.map((item) => (
         <button
           key={item}
           type="button"
           aria-pressed={value === item}
+          disabled={disabled}
           onClick={() => onChange(item)}
           className={`settings-segment${value === item ? " is-active" : ""}`}
         >
@@ -835,26 +798,430 @@ function StatusChip({
   return <span className={`settings-chip is-${tone}`}>{children}</span>;
 }
 
-function SectionHeader({
-  title,
-  description,
-  badge,
-}: {
-  title: string;
-  description: string;
-  badge?: React.ReactNode;
-}) {
+function AddBadgeIcon({ className = "" }: { className?: string }) {
   return (
-    <header className="settings-topbar">
-      <div className="settings-topbar-inner">
-        <div className="min-w-0">
-          <h2 className="settings-section-title">{title}</h2>
-          <p className="settings-section-subtitle">{description}</p>
-        </div>
-        {badge && <div className="shrink-0">{badge}</div>}
-      </div>
-    </header>
+    <svg
+      className={className}
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" fill="currentColor" fillOpacity="0.25" />
+      <path
+        d="M12 8L12 16"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M16 12L8 12"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </svg>
   );
+}
+
+function CheckRingIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="8" fill="currentColor" fillOpacity="0.25" />
+      <path
+        d="M9.5 12L11.3939 13.8939C11.4525 13.9525 11.5475 13.9525 11.6061 13.8939L15.5 10"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function CameraIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M2 9C2 7.89543 2.89543 7 4 7H6.27924C6.70967 7 7.09181 6.72457 7.22792 6.31623L7.77208 4.68377C7.90819 4.27543 8.29033 4 8.72076 4H15.2792C15.7097 4 16.0918 4.27543 16.2279 4.68377L16.7721 6.31623C16.9082 6.72457 17.2903 7 17.7208 7H20C21.1046 7 22 7.89543 22 9V18C22 19.1046 21.1046 20 20 20H4C2.89543 20 2 19.1046 2 18V9Z"
+        fill="currentColor"
+        fillOpacity="0.25"
+      />
+      <path
+        d="M13.5 5.5H10.5"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="13" r="4" fill="currentColor" />
+    </svg>
+  );
+}
+
+function CloseRoundIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" fill="currentColor" fillOpacity="0.25" />
+      <path
+        d="M16 8L8 16"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8 8L16 16"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ChatIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M4 12C4 7.58172 7.58172 4 12 4C16.4183 4 20 7.58172 20 12V18.6667C20 18.9767 20 19.1317 19.9659 19.2588C19.8735 19.6039 19.6039 19.8735 19.2588 19.9659C19.1317 20 18.9767 20 18.6667 20H12C7.58172 20 4 16.4183 4 12Z"
+        fill="currentColor"
+        fillOpacity="0.25"
+      />
+      <path
+        d="M8.5 10.5L15.5 10.5"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8.5 13.5L13.5 13.5"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function TrashIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M10 15L10 12"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M14 15L14 12"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M3 7H21C20.0681 7 19.6022 7 19.2346 7.15224C18.7446 7.35523 18.3552 7.74458 18.1522 8.23463C18 8.60218 18 9.06812 18 10V16C18 17.8856 18 18.8284 17.4142 19.4142C16.8284 20 15.8856 20 14 20H10C8.11438 20 7.17157 20 6.58579 19.4142C6 18.8284 6 17.8856 6 16V10C6 9.06812 6 8.60218 5.84776 8.23463C5.64477 7.74458 5.25542 7.35523 4.76537 7.15224C4.39782 7 3.93188 7 3 7Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M10.0681 3.37059C10.1821 3.26427 10.4332 3.17033 10.7825 3.10332C11.1318 3.03632 11.5597 3 12 3C12.4403 3 12.8682 3.03632 13.2175 3.10332C13.5668 3.17033 13.8179 3.26427 13.9319 3.37059"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function EditIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M13.5858 7.41421L6.39171 14.6083C6.19706 14.8029 6.09974 14.9003 6.03276 15.0186C5.96579 15.1368 5.93241 15.2704 5.86564 15.5374L5.20211 18.1915C5.11186 18.5526 5.06673 18.7331 5.16682 18.8332C5.2669 18.9333 5.44742 18.8881 5.80844 18.7979L8.46257 18.1344C8.72963 18.0676 8.86316 18.0342 8.98145 17.9672C9.09974 17.9003 9.19706 17.8029 9.39171 17.6083L16.5858 10.4142C17.2525 9.74755 17.5858 9.41421 17.5858 9C17.5858 8.58579 17.2525 8.25245 16.5858 7.58579L16.4142 7.41421C15.7475 6.74755 15.4142 6.41421 15 6.41421C14.5858 6.41421 14.2525 6.74755 13.5858 7.41421Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12.5 7.5L16.5 11.5"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        opacity="0.35"
+      />
+    </svg>
+  );
+}
+
+function UploadIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M6 13H12H18C19.6569 13 21 11.6569 21 10C21 8.34315 19.6569 7 18 7C17.7205 7 17.5807 7 17.483 6.98034C17.185 6.92036 17.0435 6.82876 16.8667 6.58143C16.8088 6.50036 16.7272 6.31851 16.5639 5.95481C15.7822 4.21307 14.0328 3 12 3C9.96722 3 8.21776 4.21308 7.43606 5.95481C7.27282 6.31851 7.19121 6.50036 7.13328 6.58143C6.95652 6.82876 6.81502 6.92036 6.51699 6.98034C6.41931 7 6.27954 7 6 7C4.34315 7 3 8.34315 3 10C3 11.6569 4.34315 13 6 13Z"
+        fill="currentColor"
+        fillOpacity="0.25"
+        fillRule="evenodd"
+        clipRule="evenodd"
+      />
+      <path
+        d="M14.5 11.5L12 9L9.5 11.5M12 9L12 19"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SettingsNavIcon({
+  id,
+  className = "",
+}: {
+  id: SectionId;
+  className?: string;
+}) {
+  const common = {
+    className,
+    width: 24,
+    height: 24,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    xmlns: "http://www.w3.org/2000/svg",
+    "aria-hidden": true,
+  } as const;
+
+  switch (id) {
+    case "general":
+      return (
+        <svg {...common}>
+          <path
+            d="M14.1361 3.36144C14.0928 2.92777 14.0711 2.71093 13.9838 2.54161C13.8728 2.32656 13.6877 2.15902 13.4627 2.07005C13.2855 2 13.0676 2 12.6318 2H11.3681C10.9324 2 10.7145 2 10.5374 2.07001C10.3123 2.15898 10.1271 2.32658 10.0162 2.5417C9.9289 2.71098 9.90722 2.92776 9.86387 3.36131C9.78181 4.18195 9.74077 4.59227 9.56907 4.81742C9.35113 5.10319 8.99661 5.25003 8.64044 5.20207C8.35982 5.16427 8.04061 4.9031 7.4022 4.38076C7.06481 4.10472 6.89612 3.9667 6.71463 3.90872C6.48414 3.8351 6.23478 3.84753 6.01277 3.94373C5.83795 4.01947 5.68385 4.17357 5.37565 4.48177L4.48233 5.37509C4.17403 5.68339 4.01988 5.83754 3.94413 6.01243C3.848 6.23438 3.83557 6.48364 3.90914 6.71405C3.96711 6.89561 4.10516 7.06435 4.38128 7.40182C4.90385 8.04052 5.16514 8.35987 5.20287 8.64066C5.2507 8.99664 5.10395 9.35092 4.81842 9.56881C4.59319 9.74068 4.18264 9.78173 3.36155 9.86384C2.92777 9.90722 2.71088 9.92891 2.54152 10.0163C2.32654 10.1272 2.15905 10.3123 2.07008 10.5372C2 10.7144 2 10.9324 2 11.3683V12.6318C2 13.0676 2 13.2855 2.07005 13.4627C2.15902 13.6877 2.32656 13.8728 2.54161 13.9838C2.71093 14.0711 2.92776 14.0928 3.36143 14.1361C4.1823 14.2182 4.59273 14.2593 4.81792 14.4311C5.10357 14.649 5.25037 15.0034 5.20247 15.3594C5.16471 15.6402 4.90351 15.9594 4.3811 16.5979C4.10511 16.9352 3.96711 17.1039 3.90913 17.2854C3.8355 17.5159 3.84794 17.7652 3.94414 17.9873C4.01988 18.1621 4.17398 18.3162 4.48217 18.6243L5.37561 19.5178C5.6838 19.826 5.8379 19.9801 6.01272 20.0558C6.23474 20.152 6.4841 20.1645 6.71458 20.0908C6.89607 20.0329 7.06474 19.8949 7.40208 19.6189C8.04059 19.0964 8.35985 18.8352 8.64057 18.7975C8.99663 18.7496 9.35101 18.8964 9.56892 19.182C9.74072 19.4072 9.78176 19.8176 9.86385 20.6385C9.90722 21.0722 9.92891 21.2891 10.0162 21.4584C10.1272 21.6734 10.3123 21.841 10.5373 21.9299C10.7145 22 10.9324 22 11.3682 22H12.6316C13.0676 22 13.2856 22 13.4628 21.9299C13.6877 21.8409 13.8728 21.6735 13.9837 21.4585C14.0711 21.2891 14.0928 21.0722 14.1362 20.6383C14.2183 19.8173 14.2593 19.4068 14.4311 19.1816C14.649 18.896 15.0034 18.7492 15.3595 18.7971C15.6402 18.8348 15.9594 19.096 16.5979 19.6184C16.9352 19.8944 17.1039 20.0324 17.2854 20.0904C17.5159 20.164 17.7652 20.1516 17.9873 20.0554C18.1621 19.9796 18.3162 19.8255 18.6243 19.5174L19.5179 18.6238C19.826 18.3157 19.98 18.1617 20.0558 17.9869C20.152 17.7648 20.1645 17.5154 20.0908 17.2848C20.0328 17.1034 19.8949 16.9348 19.619 16.5976C19.0968 15.9593 18.8357 15.6402 18.7979 15.3596C18.7499 15.0034 18.8967 14.6489 19.1825 14.4309C19.4077 14.2592 19.818 14.2182 20.6386 14.1361C21.0722 14.0928 21.289 14.0711 21.4583 13.9838C21.6734 13.8729 21.841 13.6877 21.93 13.4626C22 13.2855 22 13.0676 22 12.6319V11.3682C22 10.9324 22 10.7145 21.9299 10.5373C21.841 10.3123 21.6734 10.1272 21.4584 10.0162C21.2891 9.92891 21.0722 9.90722 20.6385 9.86385C19.8176 9.78176 19.4072 9.74072 19.182 9.56893C18.8964 9.35102 18.7496 8.99662 18.7975 8.64056C18.8352 8.35984 19.0964 8.0406 19.6188 7.4021C19.8948 7.06478 20.0328 6.89612 20.0908 6.71464C20.1644 6.48415 20.152 6.23478 20.0558 6.01275C19.98 5.83794 19.8259 5.68385 19.5178 5.37567L18.6243 4.4822C18.3161 4.17402 18.162 4.01994 17.9872 3.94419C17.7652 3.84798 17.5158 3.83555 17.2853 3.90918C17.1038 3.96716 16.9352 4.10515 16.5979 4.38113C15.9594 4.90352 15.6402 5.16472 15.3595 5.20248C15.0034 5.25038 14.649 5.10358 14.4311 4.81793C14.2593 4.59274 14.2182 4.1823 14.1361 3.36144Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+          />
+          <circle cx="12" cy="12" r="3" fill="currentColor" />
+        </svg>
+      );
+    case "model":
+      return (
+        <svg {...common}>
+          <path
+            d="M11 17H13C14.8856 17 15.8284 17 16.4142 16.4142C17 15.8284 17 14.8856 17 13V11C17 9.11438 17 8.17157 16.4142 7.58579C15.8284 7 14.8856 7 13 7H11C9.11438 7 8.17157 7 7.58579 7.58579C7 8.17157 7 9.11438 7 11V13C7 14.8856 7 15.8284 7.58579 16.4142C8.17157 17 9.11438 17 11 17Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+            stroke="currentColor"
+          />
+          <path
+            d="M10 12C10 11.0572 10 10.5858 10.2929 10.2929C10.5858 10 11.0572 10 12 10C12.9428 10 13.4142 10 13.7071 10.2929C14 10.5858 14 11.0572 14 12C14 12.9428 14 13.4142 13.7071 13.7071C13.4142 14 12.9428 14 12 14C11.0572 14 10.5858 14 10.2929 13.7071C10 13.4142 10 12.9428 10 12Z"
+            fill="currentColor"
+          />
+          <path d="M10 7V4" stroke="currentColor" strokeLinecap="round" />
+          <path d="M14 7V4" stroke="currentColor" strokeLinecap="round" />
+          <path d="M17 10L20 10" stroke="currentColor" strokeLinecap="round" />
+          <path d="M17 14L20 14" stroke="currentColor" strokeLinecap="round" />
+          <path d="M10 20V17" stroke="currentColor" strokeLinecap="round" />
+          <path d="M14 20V17" stroke="currentColor" strokeLinecap="round" />
+          <path d="M4 10L7 10" stroke="currentColor" strokeLinecap="round" />
+          <path d="M4 14L7 14" stroke="currentColor" strokeLinecap="round" />
+        </svg>
+      );
+    case "api":
+      return (
+        <svg {...common}>
+          <path
+            d="M9 19.9909C9 19.9856 8.99549 19.9814 8.9902 19.9818C8.82838 19.9939 8.66491 20 8.5 20C4.91015 20 2 17.0899 2 13.5C2 9.91015 4.91015 7 8.5 7C11.1608 7 13.4482 8.59879 14.4539 10.8881C14.7306 11.518 15.312 12 16 12C18.2091 12 20 13.7909 20 16C20 18.2091 18.2091 20 16 20H9.00911C9.00408 20 9 19.9959 9 19.9909Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+            fillRule="evenodd"
+            clipRule="evenodd"
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M18.312 12.7787C18.9921 12.5426 19.5958 12.1273 20.0595 11.5768C20.5232 11.0262 20.8297 10.3606 20.9468 9.65037C21.0638 8.9401 20.987 8.21141 20.7245 7.54115C20.4619 6.87088 20.0234 6.28389 19.4551 5.84207C18.8868 5.40024 18.2098 5.11997 17.4955 5.0308C16.7812 4.94164 16.056 5.04689 15.3966 5.33544C14.7371 5.624 14.1677 6.08518 13.7484 6.67034C13.3292 7.25549 13.0756 7.94294 13.0145 8.66019"
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+        </svg>
+      );
+    case "speech":
+      return (
+        <svg {...common}>
+          <path
+            d="M9 11V9.27922C9 7.70946 9 6.92459 9.45332 6.37163C9.90663 5.81867 10.6763 5.66475 12.2155 5.35689L14.2155 4.95689C16.4291 4.51417 17.536 4.29281 18.268 4.89292C19 5.49304 19 6.62176 19 8.87922V9V14V15.9505C19 16.3385 19 16.5325 18.9706 16.7021C18.8506 17.394 18.3765 17.9724 17.7215 18.2257C17.561 18.2878 17.3708 18.3258 16.9903 18.4019L16.6942 18.4612C16.4199 18.516 16.2827 18.5435 16.1714 18.553C15.0909 18.646 14.1332 17.8609 14.0124 16.7831C14 16.6721 14 16.5322 14 16.2525C14 16.018 14 15.9008 14.0098 15.802C14.1041 14.854 14.854 14.1041 15.802 14.0098C15.9008 14 16.018 14 16.2525 14H19V9L9 11V16V17.9505C9 18.3385 9 18.5325 8.9706 18.7021C8.85063 19.394 8.3765 19.9724 7.7215 20.2257C7.56099 20.2878 7.37076 20.3258 6.99029 20.4019L6.69419 20.4612C6.41982 20.516 6.28267 20.5435 6.17139 20.553C5.0909 20.646 4.13321 19.8609 4.01244 18.7831C4 18.6721 4 18.5322 4 18.2525C4 18.018 4 17.9008 4.00982 17.802C4.10411 16.854 4.85403 16.1041 5.80205 16.0098C5.90078 16 6.018 16 6.25245 16H9V11Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+          />
+          <path
+            d="M9 11V9.27922C9 7.70946 9 6.92459 9.45332 6.37163C9.90663 5.81867 10.6763 5.66475 12.2155 5.35689L14.2155 4.95689C16.4291 4.51417 17.536 4.29281 18.268 4.89292C19 5.49304 19 6.62176 19 8.87922V9M9 11V16M9 11L19 9M9 16V17.9505C9 18.3385 9 18.5325 8.9706 18.7021C8.85063 19.394 8.3765 19.9724 7.7215 20.2257C7.56099 20.2878 7.37076 20.3258 6.99029 20.4019L6.69419 20.4612C6.41982 20.516 6.28267 20.5435 6.17139 20.553C5.0909 20.646 4.13321 19.8609 4.01244 18.7831C4 18.6721 4 18.5322 4 18.2525C4 18.018 4 17.9008 4.00982 17.802C4.10411 16.854 4.85403 16.1041 5.80205 16.0098C5.90078 16 6.018 16 6.25245 16H9ZM19 14V15.9505C19 16.3385 19 16.5325 18.9706 16.7021C18.8506 17.394 18.3765 17.9724 17.7215 18.2257C17.561 18.2878 17.3708 18.3258 16.9903 18.4019L16.6942 18.4612C16.4199 18.516 16.2827 18.5435 16.1714 18.553C15.0909 18.646 14.1332 17.8609 14.0124 16.7831C14 16.6721 14 16.5322 14 16.2525C14 16.018 14 15.9008 14.0098 15.802C14.1041 14.854 14.854 14.1041 15.802 14.0098C15.9008 14 16.018 14 16.2525 14H19ZM19 14V9"
+            stroke="currentColor"
+          />
+        </svg>
+      );
+    case "tts":
+      return (
+        <svg {...common}>
+          <path
+            d="M13 14H8.81763C7.20089 14 5.83017 15.1888 5.60153 16.7893C5.29858 18.9099 7.09499 20.7381 9.22059 20.4724L9.77821 20.4027C11.6188 20.1727 13 18.608 13 16.7531V7.38851C13 5.77017 13 4.961 13.474 4.4015C13.9479 3.84201 14.7461 3.70899 16.3424 3.44293L18.6991 3.05015C18.8349 3.02751 18.9028 3.01619 18.9395 3.05588C18.9761 3.09557 18.9594 3.16236 18.926 3.29593L18.0307 6.87721C18.0158 6.93689 18.0083 6.96672 17.9873 6.98673C17.9664 7.00673 17.9362 7.01276 17.8759 7.02482L13 8"
+            fill="currentColor"
+            fillOpacity="0.25"
+            stroke="currentColor"
+          />
+        </svg>
+      );
+    case "memory":
+      return (
+        <svg {...common}>
+          <path
+            d="M5 8C9.18741 10.991 14.8126 10.991 19 8V18C14.6624 20.4786 9.33755 20.4786 5 18V8Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+          />
+          <ellipse cx="12" cy="7" rx="7" ry="3" stroke="currentColor" strokeWidth="1.2" />
+          <path
+            d="M5 13C5 13 5 15.3431 5 17C5 18.6569 8.13401 20 12 20C15.866 20 19 18.6569 19 17C19 16.173 19 13 19 13"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="square"
+          />
+          <path
+            d="M5 7C5 7 5 10.3431 5 12C5 13.6569 8.13401 15 12 15C15.866 15 19 13.6569 19 12C19 11.173 19 7 19 7"
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+        </svg>
+      );
+    case "group":
+      return (
+        <svg {...common}>
+          <path
+            d="M20 12C20 9.19974 20 7.79961 19.455 6.73005C18.9757 5.78924 18.2108 5.02433 17.27 4.54497C16.2004 4 14.8003 4 12 4C9.19974 4 7.79961 4 6.73005 4.54497C5.78924 5.02433 5.02433 5.78924 4.54497 6.73005C4 7.79961 4 9.19974 4 12V18C4 18.9428 4 19.4142 4.29289 19.7071C4.58579 20 5.05719 20 6 20H12C14.8003 20 16.2004 20 17.27 19.455C18.2108 18.9757 18.9757 18.2108 19.455 17.27C20 16.2004 20 14.8003 20 12Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+          />
+          <path d="M8.5 10.5L15.5 10.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M8.5 13.5L13.5 13.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "characters":
+      return (
+        <svg {...common}>
+          <path
+            d="M11.0126 16.5002C11.1557 13.6757 12.5251 11 15.5 11C18.4749 11 19.8443 13.6757 19.9874 16.5002C20.0014 16.7759 19.7761 17 19.5 17H11.5C11.2239 17 10.9986 16.7759 11.0126 16.5002Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+          />
+          <path
+            d="M4.0126 16.5002C4.15567 13.6757 5.52513 11 8.5 11C11.4749 11 12.8443 13.6757 12.9874 16.5002C13.0014 16.7759 12.7761 17 12.5 17H4.5C4.22386 17 3.99863 16.7759 4.0126 16.5002Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+          />
+          <circle cx="15.5" cy="7.5" r="2.5" fill="currentColor" fillOpacity="0.25" />
+          <circle cx="8.5" cy="7.5" r="2.5" fill="currentColor" fillOpacity="0.25" />
+          <path
+            d="M7.01399 17.5002C7.17295 14.6757 8.69457 12 12 12C15.3054 12 16.827 14.6757 16.986 17.5002C17.0015 17.7759 16.7761 18 16.5 18H7.5C7.22386 18 6.99848 17.7759 7.01399 17.5002Z"
+            fill="currentColor"
+          />
+          <circle cx="12" cy="8" r="3" fill="currentColor" />
+        </svg>
+      );
+    case "vrm":
+      return (
+        <svg {...common}>
+          <path d="M12 13V21L5 16V8L12 3L19 8L12 13Z" fill="currentColor" fillOpacity="0.25" />
+          <path
+            d="M12 21V13M19 8L13.1625 3.83034C12.6011 3.42938 12.3205 3.2289 12 3.2289C11.6795 3.2289 11.3989 3.42938 10.8375 3.83034L5 8V14.9708C5 15.4753 5 15.7276 5.11083 15.943C5.22166 16.1583 5.42695 16.305 5.83752 16.5982L12 21L18.1625 16.5982C18.5731 16.305 18.7783 16.1583 18.8892 15.943C19 15.7276 19 15.4753 19 14.9708V8ZM12 13L5 8M12 13L19 8"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "persona":
+      return (
+        <svg {...common}>
+          <circle
+            cx="12"
+            cy="8"
+            r="3.5"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M5.5 19.5H18.5C19.0523 19.5 19.5052 19.0507 19.4462 18.5015C19.3868 17.9489 19.282 17.4287 19.1509 16.9479C18.5112 14.6034 16.0853 13.5 13.655 13.5H10.345C7.91473 13.5 5.48883 14.6034 4.84913 16.9479C4.71796 17.4287 4.6132 17.9489 4.55382 18.5015C4.49482 19.0507 4.94772 19.5 5.5 19.5Z"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            opacity="0.4"
+          />
+        </svg>
+      );
+    default:
+      return null;
+  }
 }
 
 const DIALOG_FOCUSABLE =
@@ -1037,6 +1404,9 @@ export default function Settings() {
     setAvatarCropSource(null);
     setAvatarError("");
   });
+  const renameModelDialogRef = useDialogFocus(Boolean(renamingModel), () => {
+    setRenamingModel(null);
+  });
   const speechTestRef = useRef<Recognition | null>(null);
   const speechTestTextRef = useRef("");
   const speechTestRunRef = useRef(0);
@@ -1152,10 +1522,30 @@ export default function Settings() {
   }, [settings.tts.modelId, settings.tts.port, ttsState.status]);
 
   useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listen<ModelMode>("model-mode-changed", (event) => {
+      if (!active) return;
+      setSettings((current) =>
+        current.modelMode === event.payload
+          ? current
+          : { ...current, modelMode: event.payload },
+      );
+    }).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
     void readSettings()
       .then((value) => {
         setSettings(value);
-        applyTheme(isTheme(value.theme) ? value.theme : "light");
+        applyTheme(isTheme(value.theme) ? value.theme : "dark");
       })
       .catch(() => {});
     void readCharacters()
@@ -1292,7 +1682,7 @@ export default function Settings() {
   );
 
   useEffect(() => {
-    if (section !== "vrm") return;
+    if (section !== "vrm" && section !== "characters") return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {
@@ -2299,9 +2689,6 @@ export default function Settings() {
       avatar: null,
       realTime: true,
       idleActivity: true,
-      idleIntensity: "medium",
-      musicReactivity: true,
-      interactionResponses: true,
     };
     const next = [...characters, character];
     setCharacters(next);
@@ -2315,6 +2702,10 @@ export default function Settings() {
 
   const deleteCharacter = () => {
     if (!selectedId || characters.length <= 1) return;
+    const name =
+      characters.find((item) => item.id === selectedId)?.name ??
+      t("settings.characters.fallbackName");
+    if (!window.confirm(t("settings.characters.confirmDelete", { name }))) return;
     const next = characters.filter((character) => character.id !== selectedId);
     setCharacters(next);
     setSelectedId(next[0].id);
@@ -2634,10 +3025,16 @@ export default function Settings() {
     updateCharacter(patch);
   };
 
-  const attachCharacterModel = (fileName: string) => {
-    if (!selected || characterModelIds(selected).includes(fileName)) return;
+  const attachAndSelectCharacterModel = (fileName: string) => {
+    if (!selected) return;
+    const attached = characterModelIds(selected);
+    if (attached.includes(fileName)) {
+      updateCharacter({ modelId: fileName });
+      return;
+    }
     updateCharacter({
-      modelIds: [...characterModelIds(selected), fileName],
+      modelIds: [...attached, fileName],
+      modelId: fileName,
     });
   };
 
@@ -2826,6 +3223,19 @@ export default function Settings() {
     });
   };
 
+  const attachAndActivateCharacterBackground = (id: string) => {
+    if (!selected) return;
+    const state = normalizeCharacterBackgrounds(
+      charBackgrounds[selected.id] ?? emptyCharacterBackgrounds(),
+    );
+    void commitCharacterBackground(selected.id, {
+      activeId: id,
+      attachedIds: state.attachedIds.includes(id)
+        ? state.attachedIds
+        : [...state.attachedIds, id],
+    });
+  };
+
   const uploadAvatar = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -2990,8 +3400,14 @@ export default function Settings() {
       )
     : emptyCharacterBackgrounds();
   const selectedModelIds = selected ? characterModelIds(selected) : [];
+  const availableModelIds = customModels.filter(
+    (name) => !selectedModelIds.includes(name),
+  );
   const attachedBackgrounds = backgrounds.filter((item) =>
     characterBackgroundState.attachedIds.includes(item.id),
+  );
+  const availableBackgrounds = backgrounds.filter(
+    (item) => !characterBackgroundState.attachedIds.includes(item.id),
   );
   const fileName = settings.ggufPath.split(/[\\/]/).pop() || settings.ggufPath;
   const systemAudioSupported = platformCaps ? platformCaps.systemAudio : true;
@@ -3027,99 +3443,93 @@ export default function Settings() {
     ? SPEECH_LANGUAGES.filter((item) => isParakeetLanguage(item.value))
     : SPEECH_LANGUAGES;
 
-  const activeSection = SECTIONS.find((item) => item.id === section) ?? SECTIONS[0];
-  const sectionBadge =
-    section === "characters" ? (
-      <StatusChip>{characters.length}</StatusChip>
-    ) : section === "speech" ? (
-      <StatusChip
-        tone={
-          localEngine
-            ? speechRuntime?.available && isLocalSpeechSupported()
-              ? "success"
-              : "error"
-            : getSpeechRecognitionConstructor()
-              ? "success"
-              : "error"
-        }
-      >
-        {localEngine
-          ? speechRuntime?.available && isLocalSpeechSupported()
-            ? t("settings.badge.parakeetReady")
-            : t("settings.badge.parakeetUnavailable")
-          : getSpeechRecognitionConstructor()
-            ? t("settings.badge.webSpeechReady")
-            : t("settings.badge.webSpeechUnavailable")}
-      </StatusChip>
-    ) : null;
-
   return (
     <div className="settings-shell">
       <aside className="settings-sidebar">
-        <div className="settings-brand">
-          <span className="settings-brand-mark" aria-hidden="true" />
-          <h1 className="settings-brand-title">{t("settings.title")}</h1>
+        <div className="settings-brand" data-tauri-drag-region>
+          <img
+            src="/logo_full_v2.png"
+            alt="Live Companion"
+            className="settings-brand-logo"
+            aria-hidden="true"
+            data-tauri-drag-region
+          />
         </div>
 
         <nav className="settings-nav" aria-label={t("settings.navAria")}>
-          {SECTIONS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-current={section === item.id ? "page" : undefined}
-              onClick={() => setSection(item.id)}
-              className={`settings-nav-item${section === item.id ? " is-active" : ""}`}
-            >
-              <span className="settings-nav-dot" aria-hidden="true" />
-              <span>{t(item.labelKey)}</span>
-            </button>
-          ))}
+          {SECTIONS.filter((item) => GROUP_1_IDS.includes(item.id)).map(
+            (item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={section === item.id ? "page" : undefined}
+                onClick={() => setSection(item.id)}
+                className={`settings-nav-item${section === item.id ? " is-active" : ""}`}
+              >
+                <span className="settings-nav-dot" aria-hidden="true" />
+                <SettingsNavIcon id={item.id} className="settings-nav-icon" />
+                <span>{t(item.labelKey)}</span>
+              </button>
+            ),
+          )}
+          <div className="settings-nav-divider" aria-hidden="true" />
+          {SECTIONS.filter((item) => GROUP_2_IDS.includes(item.id)).map(
+            (item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={section === item.id ? "page" : undefined}
+                onClick={() => setSection(item.id)}
+                className={`settings-nav-item${section === item.id ? " is-active" : ""}`}
+              >
+                <span className="settings-nav-dot" aria-hidden="true" />
+                <SettingsNavIcon id={item.id} className="settings-nav-icon" />
+                <span>{t(item.labelKey)}</span>
+              </button>
+            ),
+          )}
         </nav>
 
         <div className="settings-sidebar-footer">
-          <Button
-            variant="ghost"
-            className="settings-data-button"
-            title={t("settings.dataFolderTitle")}
-            onClick={() => {
-              setDataDirError("");
-              void openDataDir().catch(() =>
-                setDataDirError(t("settings.dataFolderError")),
-              );
-            }}
-          >
-            {t("settings.dataFolder")}
-          </Button>
+          <div className="settings-footer-meta">
+            <span className="settings-version">
+              {appVersion
+                ? t("settings.version", { version: appVersion })
+                : t("settings.versionLoading")}
+            </span>
+            <span className="settings-footer-credits">{t("settings.nav.credits")}</span>
+            <button
+              type="button"
+              className="settings-footer-link"
+              title={t("settings.dataFolderTitle")}
+              onClick={() => {
+                setDataDirError("");
+                void openDataDir().catch(() =>
+                  setDataDirError(t("settings.dataFolderError")),
+                );
+              }}
+            >
+              {t("settings.dataFolder")}
+            </button>
+          </div>
           {dataDirError && <p className="settings-error-text">{dataDirError}</p>}
-          <span className="settings-version">
-            {appVersion
-              ? t("settings.version", { version: appVersion })
-              : t("settings.versionLoading")}
-          </span>
         </div>
       </aside>
 
       <main className="settings-main settings-scroll">
-        <SectionHeader
-          title={
-            section === "model"
-              ? t("settings.sectionHeader.model")
-              : t(activeSection.labelKey)
-          }
-          description={t(activeSection.descriptionKey)}
-          badge={sectionBadge}
-        />
-
-        <div className="settings-content">
+        <div
+          className={`settings-content${
+            section === "characters" ? " is-wide" : ""
+          }`}
+        >
           {section === "general" && (
             <div className="settings-stack">
               {IS_PRERELEASE && (
-                <Card
-                  title={t("settings.general.updates.title")}
-                  description={t("settings.general.updates.currentVersion", {
-                    version: appVersion || "…",
-                  })}
-                  action={
+                <Card className="settings-characters-general">
+                  <div className="settings-card-toolbar">
+                    <span className="settings-card-heading">
+                      {t("settings.general.updates.title")}
+                    </span>
                     <Button
                       variant="secondary"
                       disabled={updateBusy}
@@ -3127,8 +3537,12 @@ export default function Settings() {
                     >
                       {t("settings.general.updates.check")}
                     </Button>
-                  }
-                >
+                  </div>
+                  <Helper>
+                    {t("settings.general.updates.currentVersion", {
+                      version: appVersion || "…",
+                    })}
+                  </Helper>
                   {updateInfo ? (
                     <Notice tone="error">
                       <p className="settings-notice-title">
@@ -3141,7 +3555,9 @@ export default function Settings() {
                       )}
                     </Notice>
                   ) : (
-                    <Helper>{t("settings.general.updates.upToDate")}</Helper>
+                    <Helper className="mt-2">
+                      {t("settings.general.updates.upToDate")}
+                    </Helper>
                   )}
                   <div className="settings-actions mt-3">
                     <Button
@@ -3156,110 +3572,116 @@ export default function Settings() {
                 </Card>
               )}
 
-              <Card
-                title={t("settings.general.appearance.title")}
-                description={t("settings.general.appearance.description")}
-              >
-                <FieldLabel>{t("settings.general.language.label")}</FieldLabel>
-                <Segmented
-                  values={["en", "ru"] as UiLanguage[]}
-                  value={uiLanguage}
-                  onChange={(next) => {
-                    setSettings((current) => ({ ...current, uiLanguage: next }));
-                    void writeUiLanguage(next).catch((error) =>
-                      console.error("Не удалось сохранить язык интерфейса", error),
-                    );
-                  }}
-                  labels={{ en: "English", ru: "Русский" }}
-                />
-                <Helper className="mt-2">
-                  {t("settings.general.language.helper")}
-                </Helper>
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.general.theme.label")}</FieldLabel>
-                <Segmented
-                  values={["light", "dark"] as Theme[]}
-                  value={settings.theme ?? "light"}
-                  onChange={(next) => {
-                    setSettings((current) => ({ ...current, theme: next }));
-                    void writeTheme(next).catch((error) =>
-                      console.error("Не удалось сохранить тему", error),
-                    );
-                  }}
-                  labels={{
-                    light: t("settings.general.theme.light"),
-                    dark: t("settings.general.theme.dark"),
-                  }}
-                />
-                <Helper className="mt-2">
-                  {t("settings.general.theme.helper")}
-                </Helper>
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.general.chatAppearance.label")}</FieldLabel>
-                <Segmented
-                  values={["default", "glass", "bubbles"] as ChatAppearance[]}
-                  value={settings.chatAppearance ?? "default"}
-                  onChange={(next) => void updateSettings({ chatAppearance: next })}
-                  labels={{
-                    default: t("settings.general.chatAppearance.default"),
-                    glass: t("settings.general.chatAppearance.glass"),
-                    bubbles: t("settings.general.chatAppearance.bubbles"),
-                  }}
-                />
-                <Helper className="mt-2">
-                  {t("settings.general.chatAppearance.helper")}
-                </Helper>
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.general.navbarVisibility.label")}</FieldLabel>
-                <Segmented
-                  values={["always", "hover", "hidden"] as NavbarVisibility[]}
-                  value={settings.navbarVisibility ?? "always"}
-                  onChange={(next) => void updateSettings({ navbarVisibility: next })}
-                  labels={{
-                    always: t("settings.general.navbarVisibility.always"),
-                    hover: t("settings.general.navbarVisibility.hover"),
-                    hidden: t("settings.general.navbarVisibility.hidden"),
-                  }}
-                />
-                <Helper className="mt-2">
-                  {t("settings.general.navbarVisibility.helper")}
-                </Helper>
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.general.navbarButtons.label")}</FieldLabel>
-                <div className="settings-toggle-grid mt-2">
-                  {NAVBAR_BUTTONS.map((button) => {
-                    const locked = isLockedNavbarButton(button.id);
-                    const checked = isNavbarButtonVisible(
-                      button.id,
-                      settings.hiddenNavbarButtons ?? [],
-                    );
-                    return (
-                      <InlineToggle
-                        key={button.id}
-                        label={t(button.labelKey)}
-                        checked={checked}
-                        disabled={locked}
-                        note={
-                          locked
-                            ? t("settings.general.navbarButtons.locked")
-                            : undefined
-                        }
-                        onChange={(value) => toggleNavbarButton(button.id, value)}
-                      />
-                    );
-                  })}
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.general.appearance.title")}
+                  </span>
                 </div>
-                <Helper className="mt-2">
-                  {t("settings.general.navbarButtons.helper")}
-                </Helper>
+                <div className="settings-preference-group">
+                  <div className="settings-preference-row">
+                    <span className="settings-preference-label">
+                      {t("settings.general.language.label")}
+                    </span>
+                    <Segmented
+                      values={["en", "ru"] as UiLanguage[]}
+                      value={uiLanguage}
+                      onChange={(next) => {
+                        setSettings((current) => ({ ...current, uiLanguage: next }));
+                        void writeUiLanguage(next).catch((error) =>
+                          console.error("Не удалось сохранить язык интерфейса", error),
+                        );
+                      }}
+                      labels={{ en: "English", ru: "Русский" }}
+                    />
+                  </div>
+
+                  <div className="settings-preference-row">
+                    <span className="settings-preference-label">
+                      {t("settings.general.theme.label")}
+                    </span>
+                    <Segmented
+                      values={["light", "dark"] as Theme[]}
+                      value="dark"
+                      onChange={() => undefined}
+                      disabled
+                      labels={{
+                        light: t("settings.general.theme.light"),
+                        dark: t("settings.general.theme.dark"),
+                      }}
+                    />
+                  </div>
+
+                  <div className="settings-preference-row">
+                    <span className="settings-preference-label">
+                      {t("settings.general.chatAppearance.label")}
+                    </span>
+                    <Segmented
+                      values={["default", "glass", "bubbles"] as ChatAppearance[]}
+                      value={settings.chatAppearance ?? "default"}
+                      onChange={(next) => void updateSettings({ chatAppearance: next })}
+                      labels={{
+                        default: t("settings.general.chatAppearance.default"),
+                        glass: t("settings.general.chatAppearance.glass"),
+                        bubbles: t("settings.general.chatAppearance.bubbles"),
+                      }}
+                    />
+                  </div>
+
+                  <div className="settings-preference-row">
+                    <span className="settings-preference-label">
+                      {t("settings.general.navbarVisibility.label")}
+                    </span>
+                    <Segmented
+                      values={["always", "hover", "hidden"] as NavbarVisibility[]}
+                      value="always"
+                      onChange={() => undefined}
+                      disabled
+                      labels={{
+                        always: t("settings.general.navbarVisibility.always"),
+                        hover: t("settings.general.navbarVisibility.hover"),
+                        hidden: t("settings.general.navbarVisibility.hidden"),
+                      }}
+                    />
+                  </div>
+
+                  <div className="settings-preference-row is-stacked">
+                    <span className="settings-preference-label">
+                      {t("settings.general.navbarButtons.label")}
+                    </span>
+                    <div className="settings-toggle-grid">
+                      {NAVBAR_BUTTONS.map((button) => {
+                        const locked = isLockedNavbarButton(button.id);
+                        const checked = isNavbarButtonVisible(
+                          button.id,
+                          settings.hiddenNavbarButtons ?? [],
+                        );
+                        return (
+                          <label
+                            key={button.id}
+                            className={`settings-check-row${locked ? " is-disabled" : ""}`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="settings-checkbox"
+                              checked={checked}
+                              disabled={locked}
+                              onChange={(event) =>
+                                toggleNavbarButton(button.id, event.target.checked)
+                              }
+                            />
+                            <span>{t(button.labelKey)}</span>
+                            {locked && (
+                              <span className="settings-note">
+                                {t("settings.general.navbarButtons.locked")}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
 
                 <div className="settings-divider" />
 
@@ -3311,10 +3733,12 @@ export default function Settings() {
                 </div>
               </Card>
 
-              <Card
-                title={t("settings.general.notifications.title")}
-                description={t("settings.general.notifications.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.general.notifications.title")}
+                  </span>
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {notificationState && (
                     <StatusChip
@@ -3359,10 +3783,12 @@ export default function Settings() {
                 )}
               </Card>
 
-              <Card
-                title={t("settings.general.startup.title")}
-                description={t("settings.general.startup.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.general.startup.title")}
+                  </span>
+                </div>
                 <div className="settings-toggle-list">
                   <ToggleRow
                     label={t("settings.general.startup.launchAtLogin.label")}
@@ -3415,10 +3841,12 @@ export default function Settings() {
 
           {section === "model" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.model.use.title")}
-                description={t("settings.model.use.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.model.use.title")}
+                  </span>
+                </div>
                 <Segmented
                   values={MODEL_MODES}
                   value={settings.modelMode ?? "local"}
@@ -3427,11 +3855,12 @@ export default function Settings() {
                 />
               </Card>
 
-              <Card
-                title={t("settings.model.local.title")}
-                description={t("settings.model.local.description")}
-                className={(settings.modelMode ?? "local") === "local" ? "is-current" : ""}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.model.local.title")}
+                  </span>
+                </div>
                 <div className="settings-subhead">
                   {t("settings.model.local.recommended")}
                 </div>
@@ -3927,12 +4356,17 @@ export default function Settings() {
                   </Notice>
                 )}
               </Card>
+            </div>
+          )}
 
-              <Card
-                title={t("settings.model.api.title")}
-                description={t("settings.model.api.description")}
-                className={(settings.modelMode ?? "local") === "api" ? "is-current" : ""}
-              >
+          {section === "api" && (
+            <div className="settings-stack">
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.model.api.title")}
+                  </span>
+                </div>
                 <FieldLabel>{t("settings.model.api.preset")}</FieldLabel>
                 <select
                   value=""
@@ -4060,14 +4494,7 @@ export default function Settings() {
 
           {section === "vrm" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.vrm.title")}
-                action={
-                  <Button onClick={() => vrmFileInputRef.current?.click()}>
-                    {t("common.upload")}
-                  </Button>
-                }
-              >
+              <Card className="settings-characters-appearance settings-vrm-library">
                 <input
                   ref={vrmFileInputRef}
                   type="file"
@@ -4076,6 +4503,15 @@ export default function Settings() {
                   className="hidden"
                   onChange={addVrmModels}
                 />
+
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">{t("settings.vrm.title")}</span>
+                  <Button onClick={() => vrmFileInputRef.current?.click()}>
+                    <UploadIcon className="settings-button-icon" />
+                    {t("common.upload")}
+                  </Button>
+                </div>
+
                 {modelNotice && <Notice>{modelNotice}</Notice>}
                 {previewProgress && (
                   <Helper>
@@ -4086,7 +4522,11 @@ export default function Settings() {
                   </Helper>
                 )}
 
-                <div className="settings-media-grid">
+                <div
+                  className="settings-background-grid settings-model-picker"
+                  role="group"
+                  aria-label={t("settings.vrm.title")}
+                >
                   {Array.from(new Set([DEFAULT_MODEL_ID, ...customModels])).map((name) => {
                     const builtin = name === DEFAULT_MODEL_ID;
                     const label = builtin
@@ -4094,102 +4534,69 @@ export default function Settings() {
                       : name.replace(/\.vrm$/i, "");
                     const preview = previews[name];
                     const error = previewErrors[name];
-                    const usage = builtin
-                      ? 0
-                      : characters.filter((character) =>
-                          characterModelIds(character).includes(name),
-                        ).length;
                     return (
-                      <div className="settings-media-card" key={name}>
-                        <div className="settings-media-preview">
+                      <div className="settings-background-tile" key={name}>
+                        <div className="settings-background-image">
                           {preview ? (
                             <img
                               src={preview}
-                              alt={label}
+                              alt=""
                               draggable={false}
                               className="settings-media-image is-contain"
                             />
                           ) : (
-                            <div className="settings-media-placeholder">
+                            <span className="settings-media-placeholder">
                               {previewProgress
                                 ? t("settings.vrm.rendering")
                                 : t("settings.vrm.noPreview")}
-                            </div>
-                          )}
-                          {error && (
-                            <button
-                              type="button"
-                              onClick={() => void regeneratePreview(name)}
-                              className="settings-media-badge is-action"
-                              title={error}
-                            >
-                              {t("common.retry")}
-                            </button>
-                          )}
-                          {usage > 0 && (
-                            <span className="settings-media-badge">
-                              {t("common.usage", { count: usage })}
                             </span>
                           )}
                         </div>
-                        <div className="settings-media-footer">
-                          {renamingModel === name ? (
-                            <>
-                              <input
-                                autoFocus
-                                value={renameDraft}
-                                onChange={(event) => setRenameDraft(event.target.value)}
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter") void commitRename(name);
-                                  if (event.key === "Escape") setRenamingModel(null);
-                                }}
-                                className="settings-input is-compact"
-                              />
-                              <div className="settings-mini-actions">
-                                <Button
-                                  variant="secondary"
-                                  onClick={() => void commitRename(name)}
-                                >
-                                  {t("common.ok")}
-                                </Button>
-                                <Button variant="ghost" onClick={() => setRenamingModel(null)}>
-                                  {t("common.cancel")}
-                                </Button>
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <div className="settings-media-name" title={label}>
-                                {label}
-                              </div>
-                              {!builtin && (
-                                <div className="settings-mini-actions">
-                                  <Button
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setRenamingModel(name);
-                                      setRenameDraft(label);
-                                    }}
-                                  >
-                                    {t("common.name")}
-                                  </Button>
-                                  <Button
-                                    variant="danger"
-                                    onClick={() => void removeVrmModel(name)}
-                                  >
-                                    {t("common.delete")}
-                                  </Button>
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
+                        <span className="settings-background-label" title={label}>
+                          {label}
+                        </span>
+                        {error && (
+                          <button
+                            type="button"
+                            onClick={() => void regeneratePreview(name)}
+                            className="settings-media-badge settings-vrm-retry"
+                            title={error}
+                          >
+                            {t("common.retry")}
+                          </button>
+                        )}
+                        {!builtin && (
+                          <div className="settings-vrm-actions">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingModel(name);
+                                setRenameDraft(label);
+                              }}
+                              className="settings-vrm-action"
+                              aria-label={t("settings.vrm.renameTitle")}
+                              title={t("settings.vrm.renameTitle")}
+                            >
+                              <EditIcon className="settings-vrm-action-icon" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void removeVrmModel(name)}
+                              className="settings-vrm-action is-danger"
+                              aria-label={t("settings.vrm.confirmDelete", { name: label })}
+                              title={t("common.delete")}
+                            >
+                              <TrashIcon className="settings-vrm-action-icon" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
+
                 {customModels.length === 0 && (
-                  <Notice>{t("settings.vrm.empty")}</Notice>
+                  <Helper className="mt-2">{t("settings.vrm.empty")}</Helper>
                 )}
               </Card>
             </div>
@@ -4197,14 +4604,15 @@ export default function Settings() {
 
           {section === "backgrounds" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.backgrounds.title")}
-                action={
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.backgrounds.title")}
+                  </span>
                   <Button onClick={() => backgroundFileInputRef.current?.click()}>
                     {t("common.upload")}
                   </Button>
-                }
-              >
+                </div>
                 <input
                   ref={backgroundFileInputRef}
                   type="file"
@@ -4309,10 +4717,7 @@ export default function Settings() {
 
           {section === "characters" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.characters.title")}
-                description={t("settings.characters.description")}
-              >
+              <Card className="settings-characters-panel">
                 <div className="settings-character-strip">
                   {characters.map((character) => (
                     <button
@@ -4341,9 +4746,6 @@ export default function Settings() {
                             {character.name.slice(0, 1).toUpperCase() || "?"}
                           </span>
                         )}
-                        {settings.activeCharacterId === character.id && (
-                          <span className="settings-avatar-active" aria-hidden="true" />
-                        )}
                       </span>
                       <span className="settings-character-name">{character.name}</span>
                     </button>
@@ -4355,7 +4757,40 @@ export default function Settings() {
                     className="settings-character-chip is-add"
                   >
                     <span className="settings-character-avatar">
-                      <span className="settings-character-add">+</span>
+                      <svg
+                        className="settings-character-add"
+                        width="48"
+                        height="48"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        xmlns="http://www.w3.org/2000/svg"
+                        aria-hidden="true"
+                      >
+                        <circle
+                          cx="12"
+                          cy="8"
+                          r="4"
+                          fill="currentColor"
+                          fillOpacity="0.25"
+                        />
+                        <path
+                          d="M12 13C8.33033 13 5.32016 15.4204 5.02395 18.5004C4.99752 18.7753 5.22389 19 5.50003 19H18.5C18.7762 19 19.0025 18.7753 18.9761 18.5004C18.6799 15.4204 15.6697 13 12 13Z"
+                          fill="currentColor"
+                          fillOpacity="0.25"
+                          fillRule="evenodd"
+                          clipRule="evenodd"
+                        />
+                        <path
+                          d="M18.5 13.5V19.5"
+                          stroke="currentColor"
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d="M15.5 16.5H21.5"
+                          stroke="currentColor"
+                          strokeLinecap="round"
+                        />
+                      </svg>
                     </span>
                     <span className="settings-character-name">
                       {t("common.add")}
@@ -4365,22 +4800,14 @@ export default function Settings() {
               </Card>
 
               {selected && (
-                <Card
-                  title={t("settings.characters.main.title")}
-                  description={t("settings.characters.main.description")}
-                >
-                  <FieldLabel>{t("settings.characters.name")}</FieldLabel>
-                  <input
-                    value={selected.name}
-                    onChange={(event) => updateCharacter({ name: event.target.value })}
-                    className="settings-input"
-                  />
-
-                  <div className="settings-divider" />
-
-                  <FieldLabel>{t("settings.characters.avatar")}</FieldLabel>
-                  <div className="settings-avatar-row">
-                    <div className="settings-avatar-preview">
+                <Card className="settings-characters-general">
+                  <div className="settings-general-profile">
+                    <button
+                      type="button"
+                      className="settings-general-avatar"
+                      onClick={() => avatarFileInputRef.current?.click()}
+                      title={t("settings.characters.avatar")}
+                    >
                       {selected.avatar ? (
                         <img
                           src={selected.avatar}
@@ -4393,24 +4820,44 @@ export default function Settings() {
                           {selected.name.slice(0, 1).toUpperCase() || "?"}
                         </span>
                       )}
-                    </div>
-                    <div className="settings-avatar-actions">
-                      <Button onClick={() => avatarFileInputRef.current?.click()}>
-                        {t("common.upload")}
-                      </Button>
-                      {selected.avatar && (
-                        <Button
-                          variant="danger"
-                          onClick={() => {
-                            updateCharacter({ avatar: null });
-                            setAvatarError("");
+                      <span className="settings-general-avatar-overlay" aria-hidden="true">
+                        <CameraIcon className="settings-general-avatar-icon" />
+                      </span>
+                    </button>
+
+                    <div className="settings-general-fields">
+                      <FieldLabel>{t("settings.characters.name")}</FieldLabel>
+                      <input
+                        value={selected.name}
+                        onChange={(event) => updateCharacter({ name: event.target.value })}
+                        className="settings-input"
+                      />
+                      <div className="settings-general-toggles">
+                        <ToggleRow
+                          label={t("settings.characters.realTime")}
+                          description={t("settings.characters.realTimeDescription")}
+                          checked={selected.realTime ?? true}
+                          onChange={(value) => updateCharacter({ realTime: value })}
+                        />
+                        <ToggleRow
+                          label={t("settings.characters.idle")}
+                          description={t("settings.characters.idleDescription")}
+                          checked={selected.idleActivity ?? true}
+                          onChange={(value) => updateCharacter({ idleActivity: value })}
+                        />
+                        <ToggleRow
+                          label={t("settings.characters.proactive")}
+                          description={t("settings.characters.proactiveDescription")}
+                          checked={selected.proactive ?? true}
+                          onChange={(value) => {
+                            updateCharacter({ proactive: value });
+                            if (value) void requestNotificationAccess();
                           }}
-                        >
-                          {t("common.delete")}
-                        </Button>
-                      )}
+                        />
+                      </div>
                     </div>
                   </div>
+
                   <input
                     ref={avatarFileInputRef}
                     type="file"
@@ -4421,78 +4868,6 @@ export default function Settings() {
                   {avatarError && <Helper tone="error">{avatarError}</Helper>}
 
                   <div className="settings-divider" />
-
-                  <ToggleRow
-                    label={t("settings.characters.realTime")}
-                    description={t("settings.characters.realTimeDescription")}
-                    checked={selected.realTime ?? true}
-                    onChange={(value) => updateCharacter({ realTime: value })}
-                  />
-
-                  <div className="settings-divider" />
-
-                  <div className="settings-subhead">
-                    {t("settings.characters.liveModel")}
-                  </div>
-                  <ToggleRow
-                    label={t("settings.characters.idle")}
-                    description={t("settings.characters.idleDescription")}
-                    checked={selected.idleActivity ?? true}
-                    onChange={(value) => updateCharacter({ idleActivity: value })}
-                  />
-                  <div className="settings-field-block">
-                    <FieldLabel>{t("settings.characters.intensity")}</FieldLabel>
-                    <Segmented
-                      values={["low", "medium", "high"] as IdleIntensity[]}
-                      value={selected.idleIntensity ?? "medium"}
-                      onChange={(next) => updateCharacter({ idleIntensity: next })}
-                      labels={{
-                        low: t("settings.characters.intensity.low"),
-                        medium: t("settings.characters.intensity.medium"),
-                        high: t("settings.characters.intensity.high"),
-                      }}
-                    />
-                  </div>
-                  <div className="settings-toggle-list">
-                    <ToggleRow
-                      label={t("settings.characters.music")}
-                      description={t("settings.characters.musicDescription")}
-                      checked={selected.musicReactivity ?? true}
-                      onChange={(value) => updateCharacter({ musicReactivity: value })}
-                    />
-                    <ToggleRow
-                      label={t("settings.characters.interaction")}
-                      description={t("settings.characters.interactionDescription")}
-                      checked={selected.interactionResponses ?? true}
-                      onChange={(value) => updateCharacter({ interactionResponses: value })}
-                    />
-                    <ToggleRow
-                      label={t("settings.characters.proactive")}
-                      description={t("settings.characters.proactiveDescription")}
-                      checked={selected.proactive ?? true}
-                      onChange={(value) => {
-                        updateCharacter({ proactive: value });
-                        if (value) void requestNotificationAccess();
-                      }}
-                    />
-                  </div>
-
-                  <div className="settings-divider" />
-
-                  <FieldLabel>{t("settings.characters.systemPrompt")}</FieldLabel>
-                  <textarea
-                    value={selected.systemPrompt ?? DEFAULT_SYSTEM_PROMPT}
-                    onChange={(event) =>
-                      updateCharacter({ systemPrompt: event.target.value })
-                    }
-                    rows={6}
-                    placeholder={t("settings.characters.systemPromptPlaceholder")}
-                    className="settings-textarea"
-                  />
-                  <PromptTokenCount value={selected.systemPrompt ?? DEFAULT_SYSTEM_PROMPT} />
-                  <Helper className="mt-1">
-                    {t("settings.characters.systemPromptHelper")}
-                  </Helper>
 
                   <div className="settings-field-block">
                     <FieldLabel>{t("settings.characters.descriptionLabel")}</FieldLabel>
@@ -4526,86 +4901,111 @@ export default function Settings() {
               )}
 
               {selected && (
-                <Card
-                  title={t("settings.characters.appearance.title")}
-                  description={t("settings.characters.appearance.description")}
-                >
+                <Card className="settings-characters-appearance">
                   <FieldLabel>{t("settings.characters.models")}</FieldLabel>
-                  <div className="settings-field-stack">
-                    <button
-                      type="button"
-                      onClick={() => updateCharacter({ modelId: DEFAULT_MODEL_ID })}
-                      className={`settings-select-row${
-                        selected.modelId === DEFAULT_MODEL_ID ? " is-selected" : ""
-                      }`}
-                    >
-                      <span>{t("settings.vrm.builtin")}</span>
-                      {selected.modelId === DEFAULT_MODEL_ID && (
-                        <StatusChip tone="success">{t("common.active")}</StatusChip>
-                      )}
-                    </button>
-
-                    {selectedModelIds.map((fileName) => (
-                      <div className="settings-select-row" key={fileName}>
-                        <Switch
-                          checked
-                          label={t("settings.characters.detachModel", { name: fileName })}
-                          onChange={() => toggleCharacterModel(fileName)}
-                          small
-                        />
-                        {previews[fileName] ? (
-                          <img
-                            src={previews[fileName]}
-                            alt=""
-                            draggable={false}
-                            className="settings-model-thumb"
-                          />
-                        ) : (
-                          <span className="settings-model-thumb is-empty">3D</span>
-                        )}
-                        <span className="settings-row-name" title={fileName}>
-                          {fileName.replace(/\.vrm$/i, "")}
-                        </span>
-                        {selected.modelId === fileName ? (
-                          <StatusChip tone="success">{t("common.active")}</StatusChip>
-                        ) : (
-                          <Button
-                            variant="ghost"
-                            className="settings-mini"
-                            onClick={() => updateCharacter({ modelId: fileName })}
+                  <div className="settings-background-grid settings-model-picker">
+                    {Array.from(new Set([DEFAULT_MODEL_ID, ...selectedModelIds])).map(
+                      (fileName) => {
+                        const builtin = fileName === DEFAULT_MODEL_ID;
+                        const label = builtin
+                          ? t("settings.vrm.builtin")
+                          : fileName.replace(/\.vrm$/i, "");
+                        const active = selected.modelId === fileName;
+                        const preview = previews[fileName];
+                        return (
+                          <div
+                            key={fileName}
+                            className={`settings-background-tile${active ? " is-active" : ""}`}
                           >
-                            {t("settings.characters.chooseModel")}
-                          </Button>
-                        )}
-                      </div>
-                    ))}
-
-                    {selectedModelIds.length === 0 && (
-                      <Helper>{t("settings.characters.noModels")}</Helper>
+                            <button
+                              type="button"
+                              onClick={() => updateCharacter({ modelId: fileName })}
+                              className="settings-background-button"
+                              title={label}
+                            >
+                              <span className="settings-background-image">
+                                {preview ? (
+                                  <img
+                                    src={preview}
+                                    alt=""
+                                    draggable={false}
+                                    className="settings-media-image is-contain"
+                                  />
+                                ) : (
+                                  <span className="settings-media-placeholder">3D</span>
+                                )}
+                              </span>
+                              <span className="settings-background-label">{label}</span>
+                              {active && (
+                                <CheckRingIcon className="settings-background-check" />
+                              )}
+                            </button>
+                            {!builtin && (
+                              <button
+                                type="button"
+                                aria-label={t("settings.characters.detachModel", {
+                                  name: label,
+                                })}
+                                title={t("settings.characters.detachModel", { name: label })}
+                                onClick={() => toggleCharacterModel(fileName)}
+                                className="settings-background-detach"
+                              >
+                                <CloseRoundIcon className="settings-background-detach-icon" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      },
                     )}
-
-                    <select
-                      value=""
-                      onChange={(event) => {
-                        if (event.target.value) attachCharacterModel(event.target.value);
-                      }}
-                      className="settings-select"
-                    >
-                      <option value="">{t("settings.characters.attachModel")}</option>
-                      {customModels
-                        .filter((name) => !selectedModelIds.includes(name))
-                        .map((name) => (
-                          <option key={name} value={name}>
-                            {name.replace(/\.vrm$/i, "")}
-                          </option>
-                        ))}
-                    </select>
                   </div>
+
+                  {selectedModelIds.length === 0 && (
+                    <Helper className="mt-2">{t("settings.characters.noModels")}</Helper>
+                  )}
+
+                  {availableModelIds.length > 0 && (
+                    <>
+                      <div className="settings-subhead is-spaced">
+                        {t("settings.characters.availableModels")}
+                      </div>
+                      <div className="settings-background-grid settings-model-picker settings-model-picker-available">
+                        {availableModelIds.map((fileName) => {
+                          const label = fileName.replace(/\.vrm$/i, "");
+                          const preview = previews[fileName];
+                          return (
+                            <div key={fileName} className="settings-background-tile">
+                              <button
+                                type="button"
+                                onClick={() => attachAndSelectCharacterModel(fileName)}
+                                className="settings-background-button"
+                                title={label}
+                              >
+                                <span className="settings-background-image">
+                                  {preview ? (
+                                    <img
+                                      src={preview}
+                                      alt=""
+                                      draggable={false}
+                                      className="settings-media-image is-contain"
+                                    />
+                                  ) : (
+                                    <span className="settings-media-placeholder">3D</span>
+                                  )}
+                                </span>
+                                <span className="settings-background-label">{label}</span>
+                                <AddBadgeIcon className="settings-model-add" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
 
                   <div className="settings-divider" />
 
                   <FieldLabel>{t("settings.characters.backgrounds")}</FieldLabel>
-                  <div className="settings-background-grid">
+                  <div className="settings-background-grid settings-model-picker">
                     <div
                       className={`settings-background-tile${
                         characterBackgroundState.activeId === DEFAULT_BACKGROUND_ID
@@ -4624,7 +5024,7 @@ export default function Settings() {
                           {t("settings.characters.grey")}
                         </span>
                         {characterBackgroundState.activeId === DEFAULT_BACKGROUND_ID && (
-                          <span className="settings-background-check" aria-hidden="true" />
+                          <CheckRingIcon className="settings-background-check" />
                         )}
                       </button>
                     </div>
@@ -4659,7 +5059,7 @@ export default function Settings() {
                               {item.name || t("settings.characters.backgroundFallback")}
                             </span>
                             {active && (
-                              <span className="settings-background-check" aria-hidden="true" />
+                              <CheckRingIcon className="settings-background-check" />
                             )}
                           </button>
                           <button
@@ -4671,71 +5071,65 @@ export default function Settings() {
                             onClick={() => toggleCharacterBackground(item.id)}
                             className="settings-background-detach"
                           >
-                            ×
+                            <CloseRoundIcon className="settings-background-detach-icon" />
                           </button>
                         </div>
                       );
                     })}
 
                     {attachedBackgrounds.length === 0 && (
-                      <Helper className="col-span-3">
+                      <Helper className="col-span-6">
                         {t("settings.characters.noBackgrounds")}
                       </Helper>
                     )}
                   </div>
 
-                  <select
-                    value=""
-                    onChange={(event) => {
-                      if (event.target.value) toggleCharacterBackground(event.target.value);
-                    }}
-                    className="settings-select mt-2"
-                  >
-                    <option value="">{t("settings.characters.attachBg")}</option>
-                    {backgrounds
-                      .filter(
-                        (item) => !characterBackgroundState.attachedIds.includes(item.id),
-                      )
-                      .map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name || t("common.unnamed")}
-                        </option>
-                      ))}
-                  </select>
+                  {availableBackgrounds.length > 0 && (
+                    <>
+                      <div className="settings-subhead is-spaced">
+                        {t("settings.characters.availableBackgrounds")}
+                      </div>
+                      <div className="settings-background-grid settings-model-picker settings-model-picker-available">
+                        {availableBackgrounds.map((item) => {
+                          const url = backgroundUrls[item.id];
+                          const label = item.name || t("settings.characters.backgroundFallback");
+                          return (
+                            <div key={item.id} className="settings-background-tile">
+                              <button
+                                type="button"
+                                onClick={() => attachAndActivateCharacterBackground(item.id)}
+                                className="settings-background-button"
+                                title={label}
+                              >
+                                <span className="settings-background-image">
+                                  {url ? (
+                                    <img
+                                      src={url}
+                                      alt=""
+                                      draggable={false}
+                                      className="settings-media-image"
+                                    />
+                                  ) : (
+                                    <span className="settings-media-placeholder">…</span>
+                                  )}
+                                </span>
+                                <span className="settings-background-label">{label}</span>
+                                <AddBadgeIcon className="settings-model-add" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
                 </Card>
               )}
 
               {selected && (
                 <div className="settings-card settings-actions-card">
-                  <span className="settings-inline-status">
-                    <span
-                      className={`settings-status-dot${
-                        settings.activeCharacterId === selected.id ? " is-active" : ""
-                      }`}
-                      aria-hidden="true"
-                    />
-                    {settings.activeCharacterId === selected.id
-                      ? t("settings.characters.activeCharacter")
-                      : t("settings.characters.inactive")}
-                  </span>
                   <div className="settings-actions">
-                    <Button
-                      disabled={settings.activeCharacterId === selected.id}
-                      onClick={() => {
-                        setSettings((current) => ({
-                          ...current,
-                          activeCharacterId: selected.id,
-                        }));
-                        void setActiveCharacter(selected.id).catch((error) =>
-                          console.error("Не удалось сменить активного персонажа", error),
-                        );
-                      }}
-                    >
-                      {settings.activeCharacterId === selected.id
-                        ? t("common.active")
-                        : t("settings.characters.makeActive")}
-                    </Button>
-                    <Button variant="ghost" onClick={() => void clearSelectedChat()}>
+                    <Button variant="danger" onClick={() => void clearSelectedChat()}>
+                      <ChatIcon className="settings-button-icon" />
                       {t("settings.characters.clearChat")}
                     </Button>
                     <Button
@@ -4743,6 +5137,7 @@ export default function Settings() {
                       disabled={characters.length <= 1}
                       onClick={deleteCharacter}
                     >
+                      <TrashIcon className="settings-button-icon" />
                       {t("common.delete")}
                     </Button>
                   </div>
@@ -4755,10 +5150,12 @@ export default function Settings() {
 
           {section === "persona" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.persona.title")}
-                description={t("settings.persona.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.persona.title")}
+                  </span>
+                </div>
                 <FieldLabel>{t("settings.persona.name")}</FieldLabel>
                 <input
                   value={settings.persona?.name ?? ""}
@@ -4806,10 +5203,12 @@ export default function Settings() {
 
           {section === "group" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.group.title")}
-                description={t("settings.group.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.group.title")}
+                  </span>
+                </div>
                 <FieldLabel>{t("settings.group.rules")}</FieldLabel>
                 <textarea
                   value={settings.group.rules}
@@ -4888,10 +5287,12 @@ export default function Settings() {
                 </div>
               </Card>
 
-              <Card
-                title={t("settings.group.historyTitle")}
-                description={t("settings.group.historyDescription")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.group.historyTitle")}
+                  </span>
+                </div>
                 {groupChats.length ? (
                   <div className="settings-history-list">
                     {groupChats.map((item) => {
@@ -4942,10 +5343,12 @@ export default function Settings() {
 
           {section === "memory" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.memory.title")}
-                description={t("settings.memory.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.memory.title")}
+                  </span>
+                </div>
                 <div className="settings-toggle-list">
                   <ToggleRow
                     label={t("settings.memory.autoTitle")}
@@ -4980,10 +5383,11 @@ export default function Settings() {
                 <Helper className="mt-1">{t("settings.memory.maxItemsHelper")}</Helper>
               </Card>
 
-              <Card
-                title={t("settings.memory.listTitle")}
-                description={t("settings.memory.listDescription")}
-                action={
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.memory.listTitle")}
+                  </span>
                   <Button
                     variant="ghost"
                     className="settings-mini"
@@ -4992,8 +5396,7 @@ export default function Settings() {
                   >
                     {t("settings.memory.forgetAll")}
                   </Button>
-                }
-              >
+                </div>
                 <FieldLabel>{t("settings.memory.character")}</FieldLabel>
                 <select
                   value={memoryCharacterId ?? ""}
@@ -5091,10 +5494,12 @@ export default function Settings() {
 
           {section === "speech" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.speech.mic.title")}
-                description={t("settings.speech.mic.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.speech.mic.title")}
+                  </span>
+                </div>
                 <ToggleRow
                   label={t("settings.speech.mic.label")}
                   description={t("settings.speech.mic.labelDescription")}
@@ -5178,12 +5583,17 @@ export default function Settings() {
               </Card>
 
               {localEngine && (
-                <Card
-                  title={t("settings.speech.local.title")}
-                  description={t("settings.speech.local.runnerVersion", {
-                    version: speechRuntime?.version ?? "—",
-                  })}
-                >
+                <Card className="settings-characters-general">
+                  <div className="settings-card-toolbar">
+                    <span className="settings-card-heading">
+                      {t("settings.speech.local.title")}
+                    </span>
+                  </div>
+                  <Helper>
+                    {t("settings.speech.local.runnerVersion", {
+                      version: speechRuntime?.version ?? "—",
+                    })}
+                  </Helper>
                   <FieldLabel>{t("settings.speech.local.quant")}</FieldLabel>
                   <div className="settings-segmented is-wrap">
                     {SPEECH_QUANTS.map((item) => (
@@ -5251,10 +5661,12 @@ export default function Settings() {
               )}
 
               {localEngine && (
-                <Card
-                  title={t("settings.speech.stt.title")}
-                  description={t("settings.speech.stt.description")}
-                >
+                <Card className="settings-characters-general">
+                  <div className="settings-card-toolbar">
+                    <span className="settings-card-heading">
+                      {t("settings.speech.stt.title")}
+                    </span>
+                  </div>
                   <div className="settings-card-inline-head">
                     <Helper>
                       {sttState.message || t("settings.speech.stt.startingHint")}
@@ -5300,10 +5712,12 @@ export default function Settings() {
                 </Card>
               )}
 
-              <Card
-                title={t("settings.speech.test.title")}
-                description={t("settings.speech.test.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.speech.test.title")}
+                  </span>
+                </div>
                 <Helper>{t("settings.speech.test.hint")}</Helper>
                 <div className="settings-actions mt-3">
                   <Button
@@ -5343,10 +5757,12 @@ export default function Settings() {
 
           {section === "tts" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.tts.enabled.title")}
-                description={t("settings.tts.enabled.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.tts.enabled.title")}
+                  </span>
+                </div>
                 <ToggleRow
                   label={t("settings.tts.enabled.label")}
                   description={t("settings.tts.enabled.labelDescription")}
@@ -5392,11 +5808,12 @@ export default function Settings() {
                 </label>
               </Card>
 
-              <Card
-                title={t("settings.tts.model.title")}
-                className="is-model-select"
-                description={t("settings.tts.model.description")}
-              >
+              <Card className="settings-characters-general is-model-select">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.tts.model.title")}
+                  </span>
+                </div>
                 {(() => {
                   const selected = ttsModelOption(settings.tts.modelId);
                   const info = ttsModels.find((model) => model.id === selected.id);
@@ -5468,10 +5885,12 @@ export default function Settings() {
                 })()}
               </Card>
 
-              <Card
-                title={t("settings.tts.server.title")}
-                description={t("settings.tts.server.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.tts.server.title")}
+                  </span>
+                </div>
                 <Helper>
                   {ttsRunner?.exists
                     ? `${ttsRunner.message}${ttsRunner.version ? ` · ${ttsRunner.version}` : ""}`
@@ -5531,10 +5950,12 @@ export default function Settings() {
                 )}
               </Card>
 
-              <Card
-                title={t("settings.tts.params.title")}
-                description={t("settings.tts.params.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.tts.params.title")}
+                  </span>
+                </div>
                 <div className="settings-stack">
                   {(() => {
                     const selected = ttsModelOption(settings.tts.modelId);
@@ -5707,10 +6128,12 @@ export default function Settings() {
                 </div>
               </Card>
 
-              <Card
-                title={t("settings.tts.localServer.title")}
-                description={t("settings.tts.localServer.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.tts.localServer.title")}
+                  </span>
+                </div>
                 <div className="settings-card-inline-head">
                   <Helper>
                     {ttsState.message || t("settings.tts.localServer.hint")}
@@ -5755,10 +6178,12 @@ export default function Settings() {
                 </div>
               </Card>
 
-              <Card
-                title={t("settings.tts.test.title")}
-                description={t("settings.tts.test.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.tts.test.title")}
+                  </span>
+                </div>
                 <input
                   value={ttsTestText}
                   onChange={(event) => setTtsTestText(event.target.value)}
@@ -5780,10 +6205,12 @@ export default function Settings() {
 
           {section === "credits" && (
             <div className="settings-stack">
-              <Card
-                title={t("settings.credits.title")}
-                description={t("settings.credits.description")}
-              >
+              <Card className="settings-characters-general">
+                <div className="settings-card-toolbar">
+                  <span className="settings-card-heading">
+                    {t("settings.credits.title")}
+                  </span>
+                </div>
                 <div className="settings-credits">
                   <p>Character animation credits to pixiv Inc.&apos;s VRoid Project</p>
                   <p>キャラクターアニメーション: ピクシブ株式会社 VRoidプロジェクト</p>
@@ -5975,6 +6402,46 @@ export default function Settings() {
                 onClick={applyAvatarCrop}
               >
                 {t("common.apply")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renamingModel && (
+        <div className="settings-modal-backdrop">
+          <div
+            ref={renameModelDialogRef}
+            className="settings-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("settings.vrm.renameTitle")}
+          >
+            <div className="settings-modal-head">
+              <span className="settings-modal-title">
+                {t("settings.vrm.renameTitle")}
+              </span>
+            </div>
+            <input
+              value={renameDraft}
+              onChange={(event) => setRenameDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void commitRename(renamingModel);
+                if (event.key === "Escape") setRenamingModel(null);
+              }}
+              className="settings-input"
+              aria-label={t("common.name")}
+            />
+            <div className="settings-modal-actions">
+              <Button variant="ghost" onClick={() => setRenamingModel(null)}>
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!renameDraft.trim()}
+                onClick={() => void commitRename(renamingModel)}
+              >
+                {t("common.ok")}
               </Button>
             </div>
           </div>

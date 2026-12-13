@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { emit } from "@tauri-apps/api/event";
+import { currentMonitor, getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import Settings from "./Settings";
 import QuickReply from "./QuickReply";
@@ -87,6 +88,7 @@ import {
   modelStatus,
   normalizeCharacterBackgrounds,
   openChatImage,
+  quitApp,
   readChatImage,
   readBackground,
   readCharacters,
@@ -132,19 +134,19 @@ type CustomBackground = { id: string; dataUrl: string };
 type MicPhase = "off" | "starting" | "listening" | "error";
 
 const BUTTON_ICONS: Record<NavbarButtonId, string> = {
-  chat: "/icons/nav/chat.svg?v=3",
-  group: "/icons/nav/group.svg?v=1",
-  screen: "/icons/nav/screen.svg?v=1",
-  bg: "/icons/nav/bg.svg?v=3",
-  scene: "/icons/nav/bg.svg?v=3",
-  reactions: "/icons/nav/reactions.svg?v=1",
-  mic: "/icons/nav/mic.svg?v=3",
-  view: "/icons/nav/view.svg?v=3",
-  display: "/icons/nav/view-mode.svg?v=1",
-  user: "/icons/nav/user.svg?v=3",
-  outfit: "/icons/nav/arrows.svg?v=1",
-  settings: "/icons/nav/settings.svg?v=3",
-  power: "/icons/nav/power.svg?v=1",
+  chat: "/icons/nav/chat.svg?v=5",
+  group: "/icons/nav/group-fill.svg?v=1",
+  screen: "/icons/nav/screen.svg?v=2",
+  bg: "/icons/nav/bg.svg?v=5",
+  scene: "/icons/nav/scene.svg?v=2",
+  reactions: "/icons/nav/reactions.svg?v=2",
+  mic: "/icons/nav/mic.svg?v=4",
+  view: "/icons/nav/view.svg?v=4",
+  display: "/icons/nav/display.svg?v=2",
+  user: "/icons/nav/user.svg?v=4",
+  outfit: "/icons/nav/outfit.svg?v=1",
+  settings: "/icons/nav/settings.svg?v=4",
+  power: "/icons/nav/power.svg?v=2",
 };
 
 const BUTTONS = NAVBAR_BUTTONS.map((button) => ({
@@ -159,6 +161,14 @@ const VIEW_MODE_OPTIONS: { id: ViewMode; icon: string; labelKey: TranslationKey 
 ];
 
 const reactionKey = (id: (typeof REACTION_IDS)[number]): TranslationKey => `reaction.${id}`;
+
+const NAV_PANEL_SURFACE =
+  "border border-white/10 bg-[#17171a]/80 shadow-[0_28px_70px_-24px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150";
+
+const POWER_MENU_WIDTH = 236;
+const POWER_MENU_HEIGHT = 164;
+const POWER_MENU_GAP = 10;
+const POWER_MENU_MARGIN = 8;
 
 const LLM_ERROR_KEYS: Record<LlmError["code"], TranslationKey> = {
   missingConfig: "llmError.missingConfig",
@@ -352,7 +362,14 @@ function MainApp() {
   const [modelState, setModelState] = useState<ModelStatus>({ status: "idle", message: "" });
   const [modelLoading, setModelLoading] = useState(false);
   const [modelOnly, setModelOnly] = useState(false);
-  const [powerMenu, setPowerMenu] = useState<{ x: number; y: number } | null>(null);
+  const [powerMenu, setPowerMenu] = useState<{
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    placement: "right" | "left";
+    sideSpace: number;
+  } | null>(null);
   const [viewModeMenu, setViewModeMenu] = useState<{ x: number; y: number } | null>(null);
   const [windowHeight, setWindowHeight] = useState(DEFAULT_SETTINGS.windowHeight);
   const [chatWidth, setChatWidth] = useState(DEFAULT_SETTINGS.chatWidth);
@@ -1322,7 +1339,7 @@ function MainApp() {
         setWindowHeight(nextHeight);
         setChatWidth(nextChatWidth);
         setChatAppearance(nextSettings.chatAppearance ?? "default");
-        applyTheme(isTheme(nextSettings.theme) ? nextSettings.theme : "light");
+        applyTheme(isTheme(nextSettings.theme) ? nextSettings.theme : "dark");
         setNavbarVisibility(nextSettings.navbarVisibility ?? "always");
         setHiddenNavbarButtons(
           normalizeHiddenNavbarButtons(nextSettings.hiddenNavbarButtons),
@@ -1672,6 +1689,38 @@ function MainApp() {
   const stageBlurred = modelWaking && !modelRevealing;
   const stageRevealing = modelWaking && modelRevealing;
   const modelVisible = modelShown && (!modelWaking || modelRevealing);
+  const localLoaded = modelState.status === "loaded";
+  const localBusy = modelLoading || modelState.status === "loading";
+  const powerStatusKey: TranslationKey = apiMode
+    ? !apiConfigured
+      ? "power.status.apiUnconfigured"
+      : apiDisabled
+        ? "power.status.apiOff"
+        : "power.status.apiOn"
+    : modelState.status === "error"
+      ? "power.status.localError"
+      : localBusy
+        ? localLoaded
+          ? "power.status.localStopping"
+          : "power.status.localStarting"
+        : localLoaded
+          ? "power.status.localOn"
+          : "power.status.localOff";
+  const powerStatusTone =
+    powerStatusKey === "power.status.apiOn" || powerStatusKey === "power.status.localOn"
+      ? "emerald"
+      : powerStatusKey === "power.status.localError"
+        ? "rose"
+        : powerStatusKey === "power.status.apiOff" || powerStatusKey === "power.status.localOff"
+          ? "neutral"
+          : "amber";
+  const localActionLabel = localBusy
+    ? localLoaded
+      ? t("power.status.localStopping")
+      : t("power.status.localStarting")
+    : localLoaded
+      ? t("power.disableLocal")
+      : t("power.enableLocal");
   const chatPanelClass =
     chatAppearance === "glass"
       ? "border border-white/60 bg-white/45 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl backdrop-saturate-150"
@@ -2287,63 +2336,63 @@ function MainApp() {
     return stopModel();
   };
 
-  const toggleModel = async () => {
-    if (modelLoading) return;
-    setPowerMenu(null);
+  const applyModelMode = async (next: ModelMode) => {
+    if (modelModeRef.current === next) return;
+    const previous = modelModeRef.current;
+    modelModeRef.current = next;
+    setModelMode(next);
+    void emit("model-mode-changed", next).catch(() => undefined);
+    const nextSettings = { ...settingsRef.current, modelMode: next };
+    settingsRef.current = nextSettings;
+    void writeSettings(nextSettings).catch((error) =>
+      console.error("Не удалось сохранить режим модели", error),
+    );
+    generationRef.current?.controller.abort();
+    generationRef.current = null;
+    stopTtsPlayback();
+    setGenerating(false);
+    summaryAbortRef.current?.abort();
+    setChatNotice("");
+    setChatError("");
+    apiDisabledRef.current = false;
+    setApiDisabled(false);
+    setModelOnly(false);
+    if (previous === "local" && modelState.status === "loaded") {
+      try {
+        const stopped = await stopModel();
+        setModelState(stopped);
+      } catch (error) {
+        setChatError(error instanceof Error ? error.message : String(error));
+      }
+    }
+  };
+
+  const startLocalModel = async () => {
+    if (modelLoading || modelState.status === "loading" || modelState.status === "loaded") {
+      return;
+    }
     setModelLoading(true);
     setChatError("");
+    const wasModelOnly = modelOnly;
+    const shouldWake = !wasModelOnly && !modelShown;
     try {
-      if (settingsRef.current.modelMode === "api") {
-        if (!apiIsConfigured()) {
-          setChatError(t("chat.apiNotConfigured"));
-          finishWake();
-          return;
-        }
-        if (apiDisabledRef.current) {
-          apiDisabledRef.current = false;
-          setApiDisabled(false);
+      if (shouldWake) beginWake();
+      const next = await startModel();
+      setModelState(next);
+      if (next.status === "error") {
+        finishWake();
+        setChatError(next.message || t("chat.modelStartFailed"));
+      } else if (next.status === "loaded") {
+        if (modelModeRef.current === "local") {
           setModelOnly(false);
           setChatNotice("");
-          beginWake();
           void drainPendingRef.current(currentChatKey());
-          scheduleReveal();
         } else {
-          apiDisabledRef.current = true;
-          setApiDisabled(true);
-          generationRef.current?.controller.abort();
-          generationRef.current = null;
-          stopTtsPlayback();
-          setGenerating(false);
-          summaryAbortRef.current?.abort();
-          finishWake();
+          setModelOnly(true);
         }
-        return;
-      }
-
-      const isLoaded = modelState.status === "loaded";
-      if (isLoaded) {
-        const next = await stopAi();
-        setModelState(next);
-        setModelOnly(false);
-        if (next.status === "error") {
-          setChatError(next.message || t("chat.modelStopFailed"));
-        }
-      } else {
-        const wasModelOnly = modelOnly;
-        if (!wasModelOnly) beginWake();
-        const next = await startModel();
-        setModelState(next);
-        if (next.status === "error") {
-          finishWake();
-          setChatError(next.message || t("chat.modelStartFailed"));
-        } else if (next.status === "loaded") {
-          setModelOnly(false);
-          setChatNotice("");
-          void drainPendingRef.current(currentChatKey());
-          if (!wasModelOnly) scheduleReveal();
-        } else if (next.status !== "loading") {
-          finishWake();
-        }
+        if (shouldWake) scheduleReveal();
+      } else if (next.status !== "loading") {
+        finishWake();
       }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -2355,53 +2404,29 @@ function MainApp() {
     }
   };
 
-  const startAi = async () => {
+  const stopLocalModel = async () => {
     if (modelLoading) return;
-    setPowerMenu(null);
-    if (settingsRef.current.modelMode === "api") {
-      if (apiDisabledRef.current) await toggleModel();
-      else setModelOnly(false);
-      return;
-    }
-    if (modelState.status === "loaded") {
-      setModelOnly(false);
-      return;
-    }
-    await toggleModel();
-  };
-
-  const startModelOnly = async () => {
-    if (modelLoading) return;
-    setPowerMenu(null);
     setModelLoading(true);
     setChatError("");
     try {
-      if (settingsRef.current.modelMode === "api") {
-        apiDisabledRef.current = true;
-        setApiDisabled(true);
-        generationRef.current?.controller.abort();
-        generationRef.current = null;
-        stopTtsPlayback();
-        setGenerating(false);
-        summaryAbortRef.current?.abort();
-        setModelOnly(true);
-        beginWake();
-        scheduleReveal();
-        return;
+      const next = await stopAi();
+      setModelState(next);
+      setModelOnly(false);
+      if (next.status === "error") {
+        setChatError(next.message || t("chat.modelStopFailed"));
       }
-      if (modelState.status === "loaded") {
-        const next = await stopAi();
-        setModelState(next);
-      }
-      setModelOnly(true);
-      beginWake();
-      scheduleReveal();
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       setChatError(detail);
     } finally {
       setModelLoading(false);
     }
+  };
+
+  const quitApplication = () => {
+    void quitApp().catch((error) =>
+      console.error("Не удалось закрыть приложение", error),
+    );
   };
 
   const beginResize = (
@@ -2509,12 +2534,16 @@ function MainApp() {
       new WebviewWindow("settings", {
         url: "?window=settings",
         title: t("settings.title"),
-        width: 760,
+        width: 1024,
         height: 640,
+        minWidth: 1024,
         center: true,
         resizable: true,
         decorations: true,
         transparent: false,
+        titleBarStyle: "overlay",
+        hiddenTitle: true,
+        trafficLightPosition: new LogicalPosition(20, 28),
       });
     } catch (error) {
       console.error("Не удалось открыть настройки", error);
@@ -2701,14 +2730,6 @@ function MainApp() {
         type="button"
         title={t(b.labelKey)}
         aria-label={t(b.labelKey)}
-        onContextMenu={
-          b.id === "power"
-            ? (event) => {
-                event.preventDefault();
-                setPowerMenu({ x: event.clientX, y: event.clientY });
-              }
-            : undefined
-        }
         aria-pressed={
           b.id === "chat"
             ? chatOpen
@@ -2758,22 +2779,84 @@ function MainApp() {
             setPowerMenu(null);
             setViewModeMenu({ x: event.clientX, y: event.clientY });
           } else if (b.id === "reactions") {
+            const wasOpen = reactionsOpen;
             closePanels();
-            setReactionsOpen((value) => !value);
+            setReactionsOpen(!wasOpen);
           } else if (b.id === "user") {
+            const wasOpen = charactersOpen;
             closePanels();
-            setCharactersOpen((value) => !value);
+            setCharactersOpen(!wasOpen);
           } else if (b.id === "group") {
+            const wasOpen = groupPanelOpen;
             closePanels();
-            setGroupPanelOpen((value) => !value);
+            setGroupPanelOpen(!wasOpen);
           } else if (b.id === "mic") toggleMic();
           else if (b.id === "screen") void shareScreen();
           else if (b.id === "settings") void openSettings();
-          else if (b.id === "power") void toggleModel();
+          else if (b.id === "power") {
+            if (powerMenu) {
+              setPowerMenu(null);
+              return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            const base = {
+              left: rect.left,
+              top: rect.top,
+              right: rect.right,
+              bottom: rect.bottom,
+            };
+            void (async () => {
+              let placement: "right" | "left" = "left";
+              let sideSpace = 0;
+              const baseWidth =
+                rootRef.current?.getBoundingClientRect().width ??
+                window.innerWidth;
+              const fits = (buttonRight: number, limitRight: number) =>
+                buttonRight +
+                  POWER_MENU_GAP +
+                  POWER_MENU_WIDTH +
+                  POWER_MENU_MARGIN <=
+                limitRight;
+              const planRight = (grow: boolean) => {
+                placement = "right";
+                if (!grow) return;
+                const targetWidth =
+                  rect.right +
+                  POWER_MENU_GAP +
+                  POWER_MENU_WIDTH +
+                  POWER_MENU_MARGIN;
+                sideSpace = Math.max(0, Math.ceil(targetWidth - baseWidth));
+              };
+              let decided = false;
+              if (!immersive) {
+                try {
+                  const win = getCurrentWindow();
+                  const [position, monitor] = await Promise.all([
+                    win.outerPosition(),
+                    currentMonitor(),
+                  ]);
+                  if (monitor) {
+                    const scale = monitor.scaleFactor || 1;
+                    const windowLeft = position.x / scale;
+                    const screenRight =
+                      (monitor.position.x + monitor.size.width) / scale;
+                    if (fits(windowLeft + rect.right, screenRight)) {
+                      planRight(true);
+                    }
+                    decided = true;
+                  }
+                } catch {
+                  // вне Tauri используем границы окна
+                }
+              }
+              if (!decided && fits(rect.right, window.innerWidth)) {
+                planRight(false);
+              }
+              setPowerMenu({ ...base, placement, sideSpace });
+            })();
+          }
         }}
-        disabled={
-          (b.id === "power" && modelLoading) || (b.id === "screen" && !visionEnabled)
-        }
+        disabled={b.id === "screen" && !visionEnabled}
         className={`group relative flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-2xl backdrop-saturate-150 transition duration-200 hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100 ${tone}`}
       >
         <img
@@ -2818,16 +2901,16 @@ function MainApp() {
       >
         <div
           inert={!open}
-          className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${open ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+          className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] p-3 ${NAV_PANEL_SURFACE} transition-[opacity,transform] duration-[360ms] ease-in-out ${open ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
         >
           <div className="mb-3 flex items-center justify-between px-1 pt-1">
-            <span className="text-[13px] font-semibold text-neutral-800">{t("nav.bg")}</span>
+            <span className="text-[13px] font-semibold text-white/90">{t("nav.bg")}</span>
             <button
               type="button"
               aria-label={t("panel.closeBackgrounds")}
               title={t("panel.closeBackgrounds")}
               onClick={() => setOpen(false)}
-              className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
+              className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-white/50 transition hover:bg-white/10 hover:text-white"
             >
               ×
             </button>
@@ -2839,7 +2922,7 @@ function MainApp() {
               aria-label={t("panel.addBackground")}
               title={t("panel.addBackground")}
               onClick={() => inputRef.current?.click()}
-              className="flex aspect-[4/3] items-center justify-center rounded-xl bg-white/55 text-[26px] font-light text-neutral-500 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:bg-white/80 hover:text-neutral-800"
+              className="flex aspect-[4/3] items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.04] text-[26px] font-light text-white/45 transition hover:border-white/25 hover:bg-white/[0.09] hover:text-white/85"
             >
               +
             </button>
@@ -2849,10 +2932,10 @@ function MainApp() {
               aria-label={t("panel.defaultColor")}
               title={t("panel.defaultColor")}
               onClick={() => selectBackground(DEFAULT_BACKGROUND_ID, target)}
-              className="relative aspect-[4/3] rounded-xl bg-[#f4f4f5] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03]"
+              className="relative aspect-[4/3] rounded-xl border border-white/10 bg-[#f4f4f5] shadow-[0_6px_16px_-8px_rgba(0,0,0,0.6)] transition hover:scale-[1.03]"
             >
               {state.activeId === DEFAULT_BACKGROUND_ID && (
-                <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-neutral-800/80 text-[10px] text-white">
+                <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400 text-[10px] text-emerald-950">
                   ✓
                 </span>
               )}
@@ -2867,7 +2950,7 @@ function MainApp() {
                     aria-label={item.name || t("common.background")}
                     title={item.name || t("common.background")}
                     onClick={() => selectBackground(item.id, target)}
-                    className="relative block aspect-[4/3] w-full overflow-hidden rounded-xl bg-neutral-200 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03]"
+                    className="relative block aspect-[4/3] w-full overflow-hidden rounded-xl border border-white/10 bg-white/[0.06] shadow-[0_6px_16px_-8px_rgba(0,0,0,0.6)] transition hover:scale-[1.03]"
                     style={{
                       backgroundImage: backgroundUrls[item.id]
                         ? `url("${backgroundUrls[item.id]}")`
@@ -2877,7 +2960,7 @@ function MainApp() {
                     }}
                   >
                     {state.activeId === item.id && (
-                      <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-neutral-800/80 text-[10px] text-white">
+                      <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400 text-[10px] text-emerald-950">
                         ✓
                       </span>
                     )}
@@ -2887,7 +2970,7 @@ function MainApp() {
                     aria-label={t("panel.unpinBackground")}
                     title={t("panel.unpinBackground")}
                     onClick={() => detachBackground(item.id, target)}
-                    className="absolute -right-1 -top-1 hidden h-5 w-5 items-center justify-center rounded-full bg-neutral-800/80 text-[12px] leading-none text-white group-hover:flex"
+                    className="absolute -right-1 -top-1 hidden h-5 w-5 items-center justify-center rounded-full border border-white/15 bg-black/60 text-[12px] leading-none text-white/90 backdrop-blur group-hover:flex"
                   >
                     ×
                   </button>
@@ -2896,12 +2979,12 @@ function MainApp() {
           </div>
 
           {state.attachedIds.length === 0 && (
-            <p className="mt-2 px-1 text-[10px] leading-[14px] text-neutral-400">
+            <p className="mt-2 px-1 text-[10px] leading-[14px] text-white/40">
               {t("panel.noBackgrounds")}
             </p>
           )}
           {backgroundNotice && (
-            <p className="mt-2 px-1 text-[10px] text-rose-600">{backgroundNotice}</p>
+            <p className="mt-2 px-1 text-[10px] text-rose-300">{backgroundNotice}</p>
           )}
 
           <input
@@ -2931,29 +3014,29 @@ function MainApp() {
     >
       <div
         inert={!open}
-        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${open ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] p-3 ${NAV_PANEL_SURFACE} transition-[opacity,transform] duration-[360ms] ease-in-out ${open ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
       >
         <div className="mb-2 flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.outfit")}</span>
+          <span className="text-[13px] font-semibold text-white/90">{t("nav.outfit")}</span>
           <button
             type="button"
             aria-label={t("panel.closeModels")}
             title={t("panel.closeModels")}
             onClick={() => setOpen(false)}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-white/50 transition hover:bg-white/10 hover:text-white"
           >
             ×
           </button>
         </div>
-        <p className="mb-2 truncate px-1 text-[10px] text-neutral-500">{name}</p>
+        <p className="mb-2 truncate px-1 text-[10px] text-white/45">{name}</p>
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
             onClick={() => selectOutfit(DEFAULT_MODEL_ID, target)}
             className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-left text-[11px] transition ${
               modelId === DEFAULT_MODEL_ID
-                ? "bg-neutral-800/85 text-white"
-                : "bg-white/60 text-neutral-700 hover:bg-white/90"
+                ? "border border-white/10 bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                : "border border-white/[0.06] bg-white/[0.06] text-white/80 hover:bg-white/[0.12] hover:text-white"
             }`}
           >
             <span>{t("panel.baseModel")}</span>
@@ -2969,8 +3052,8 @@ function MainApp() {
                 onClick={() => selectOutfit(fileName, target)}
                 className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[11px] transition ${
                   modelId === fileName
-                    ? "bg-neutral-800/85 text-white"
-                    : "bg-white/60 text-neutral-700 hover:bg-white/90"
+                    ? "border border-white/10 bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                    : "border border-white/[0.06] bg-white/[0.06] text-white/80 hover:bg-white/[0.12] hover:text-white"
                 }`}
               >
                 <span className="min-w-0 truncate">{modelLabel(fileName, t("panel.baseModel"))}</span>
@@ -2979,7 +3062,7 @@ function MainApp() {
             ))}
 
           {(!character || characterModelIds(character).length === 0) && (
-            <p className="px-1 text-[10px] leading-[14px] text-neutral-400">
+            <p className="px-1 text-[10px] leading-[14px] text-white/40">
               {t("panel.noModels")}
             </p>
           )}
@@ -2987,7 +3070,7 @@ function MainApp() {
           <button
             type="button"
             onClick={() => void openSettings()}
-            className="mt-1 rounded-md border border-neutral-300 bg-white/60 px-2 py-1.5 text-[11px] text-neutral-600 hover:bg-white/90"
+            className="mt-1 rounded-xl border border-white/10 bg-white/[0.06] px-2 py-1.5 text-[11px] text-white/70 transition hover:bg-white/10 hover:text-white"
           >
             {t("panel.configureModels")}
           </button>
@@ -3003,16 +3086,16 @@ function MainApp() {
     >
       <div
         inert={!charactersOpen}
-        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${charactersOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] p-3 ${NAV_PANEL_SURFACE} transition-[opacity,transform] duration-[360ms] ease-in-out ${charactersOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
       >
         <div className="mb-3 flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.user")}</span>
+          <span className="text-[13px] font-semibold text-white/90">{t("nav.user")}</span>
           <button
             type="button"
             aria-label={t("panel.closeCharacters")}
             title={t("panel.closeCharacters")}
             onClick={() => setCharactersOpen(false)}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-white/50 transition hover:bg-white/10 hover:text-white"
           >
             ×
           </button>
@@ -3024,7 +3107,7 @@ function MainApp() {
             aria-label={t("panel.manageCharacters")}
             title={t("panel.manageCharacters")}
             onClick={() => void openSettings()}
-            className="flex aspect-[4/3] items-center justify-center rounded-xl bg-white/55 text-[26px] font-light text-neutral-500 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:bg-white/80 hover:text-neutral-800"
+            className="flex aspect-[4/3] items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.04] text-[26px] font-light text-white/45 transition hover:border-white/25 hover:bg-white/[0.09] hover:text-white/85"
           >
             +
           </button>
@@ -3036,16 +3119,16 @@ function MainApp() {
               aria-label={character.name}
               title={character.name}
               onClick={() => void selectCharacter(character.id)}
-              className="relative flex aspect-[4/3] w-full flex-col items-center justify-center gap-1 rounded-xl bg-gradient-to-br from-neutral-100 to-neutral-300 px-1 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03]"
+              className="relative flex aspect-[4/3] w-full flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-gradient-to-br from-white/[0.10] to-white/[0.03] px-1 shadow-[0_6px_16px_-8px_rgba(0,0,0,0.6)] transition hover:scale-[1.03] hover:from-white/[0.14] hover:to-white/[0.06]"
             >
-              <span className="max-w-full truncate text-[11px] text-neutral-700">
+              <span className="max-w-full truncate text-[11px] text-white/85">
                 {character.name}
               </span>
-              <span className="max-w-full truncate text-[10px] text-neutral-400">
+              <span className="max-w-full truncate text-[10px] text-white/40">
                 {modelLabel(character.modelId, t("panel.baseModel"))}
               </span>
               {activeCharacterId === character.id && (
-                <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-neutral-800/80 text-[10px] text-white">
+                <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400 text-[10px] text-emerald-950">
                   ✓
                 </span>
               )}
@@ -3064,16 +3147,16 @@ function MainApp() {
     >
       <div
         inert={!scenePanelOpen}
-        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${scenePanelOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] p-3 ${NAV_PANEL_SURFACE} transition-[opacity,transform] duration-[360ms] ease-in-out ${scenePanelOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
       >
         <div className="mb-3 flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.scene")}</span>
+          <span className="text-[13px] font-semibold text-white/90">{t("nav.scene")}</span>
           <button
             type="button"
             aria-label={t("panel.closeScenes")}
             title={t("panel.closeScenes")}
             onClick={() => setScenePanelOpen(false)}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-white/50 transition hover:bg-white/10 hover:text-white"
           >
             ×
           </button>
@@ -3091,8 +3174,8 @@ function MainApp() {
                 onClick={() => selectSceneTime(time)}
                 className={`rounded-full px-1 py-1.5 text-[10px] font-medium transition ${
                   active
-                    ? "bg-neutral-800 text-white"
-                    : "bg-white/60 text-neutral-600 hover:bg-white/90 hover:text-neutral-900"
+                    ? "bg-white/[0.16] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                    : "bg-white/[0.05] text-white/60 hover:bg-white/10 hover:text-white/90"
                 }`}
               >
                 {t(TIME_OF_DAY_LABEL_KEY[time])}
@@ -3117,11 +3200,11 @@ function MainApp() {
                 aria-label={t(scene.labelKey)}
                 title={t(scene.labelKey)}
                 onClick={() => selectScene(scene.id)}
-                className="group relative flex aspect-[4/3] flex-col overflow-hidden rounded-xl text-left shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03]"
+                className="group relative flex aspect-[4/3] flex-col overflow-hidden rounded-xl border border-white/10 text-left shadow-[0_6px_16px_-8px_rgba(0,0,0,0.6)] transition hover:scale-[1.03]"
                 style={{ backgroundColor: "#f4f4f5", backgroundImage: preview, backgroundSize: "cover", backgroundPosition: "center" }}
               >
                 {scene.id === "home" && (
-                  <span className="absolute left-1 top-1 rounded-full bg-white/70 px-1.5 py-0.5 text-[8px] font-medium text-neutral-700">
+                  <span className="absolute left-1 top-1 rounded-full border border-white/10 bg-black/45 px-1.5 py-0.5 text-[8px] font-medium text-white/80 backdrop-blur-sm">
                     BG
                   </span>
                 )}
@@ -3129,7 +3212,7 @@ function MainApp() {
                   {t(scene.labelKey)}
                 </span>
                 {active && (
-                  <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-neutral-900/75 text-[10px] text-white">
+                  <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400 text-[10px] text-emerald-950">
                     ✓
                   </span>
                 )}
@@ -3138,7 +3221,7 @@ function MainApp() {
           })}
         </div>
 
-        <p className="mt-3 px-1 text-[10px] leading-[14px] text-neutral-500">
+        <p className="mt-3 px-1 text-[10px] leading-[14px] text-white/45">
           {t("panel.sceneHint")}
         </p>
       </div>
@@ -3151,16 +3234,16 @@ function MainApp() {
     >
       <div
         inert={!reactionsOpen}
-        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${reactionsOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] p-3 ${NAV_PANEL_SURFACE} transition-[opacity,transform] duration-[360ms] ease-in-out ${reactionsOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
       >
         <div className="mb-3 flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.reactions")}</span>
+          <span className="text-[13px] font-semibold text-white/90">{t("nav.reactions")}</span>
           <button
             type="button"
             aria-label={t("reaction.close")}
             title={t("reaction.close")}
             onClick={() => setReactionsOpen(false)}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-white/50 transition hover:bg-white/10 hover:text-white"
           >
             ×
           </button>
@@ -3174,23 +3257,23 @@ function MainApp() {
               aria-label={t(reactionKey(id))}
               title={t(reactionKey(id))}
               onClick={() => triggerReaction(id)}
-              className={`flex min-h-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03] ${
+              className={`flex min-h-[58px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 shadow-[0_6px_16px_-8px_rgba(0,0,0,0.6)] transition hover:scale-[1.03] ${
                 activeReaction === id
-                  ? "bg-emerald-300/70 text-emerald-950"
-                  : "bg-white/55 text-neutral-700 hover:bg-white/80"
+                  ? "border-emerald-300/30 bg-emerald-400/15 text-emerald-100"
+                  : "border-white/[0.06] bg-white/[0.06] text-white/80 hover:bg-white/[0.12] hover:text-white"
               }`}
             >
               <span className="text-[11px] font-medium leading-tight">
                 {t(reactionKey(id))}
               </span>
-              <span className="text-[9px] leading-tight text-neutral-400">
+              <span className="text-[9px] leading-tight text-white/35">
                 {`[[reaction:${id}]]`}
               </span>
             </button>
           ))}
         </div>
 
-        <p className="mt-3 px-1 text-[10px] leading-[14px] text-neutral-500">
+        <p className="mt-3 px-1 text-[10px] leading-[14px] text-white/45">
           {t("reaction.hint")}
         </p>
       </div>
@@ -3204,16 +3287,16 @@ function MainApp() {
     >
       <div
         inert={!groupPanelOpen}
-        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] bg-[#fafafa]/85 p-3 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[opacity,transform] duration-[360ms] ease-in-out ${groupPanelOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+        className={`mx-3 max-h-[88vh] w-[226px] overflow-y-auto rounded-[24px] p-3 ${NAV_PANEL_SURFACE} transition-[opacity,transform] duration-[360ms] ease-in-out ${groupPanelOpen ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
       >
         <div className="mb-3 flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-neutral-800">{t("nav.group")}</span>
+          <span className="text-[13px] font-semibold text-white/90">{t("nav.group")}</span>
           <button
             type="button"
             aria-label={t("panel.closeGroup")}
             title={t("panel.closeGroup")}
             onClick={() => setGroupPanelOpen(false)}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-neutral-500 transition hover:bg-white/70 hover:text-neutral-800"
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[18px] leading-none text-white/50 transition hover:bg-white/10 hover:text-white"
           >
             ×
           </button>
@@ -3223,7 +3306,7 @@ function MainApp() {
           <button
             type="button"
             onClick={() => void endGroup()}
-            className="mb-3 w-full rounded-full bg-rose-200/70 px-3 py-2 text-[11px] font-medium text-rose-900 transition hover:bg-rose-200"
+            className="mb-3 w-full rounded-full border border-rose-400/30 bg-rose-500/15 px-3 py-2 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/25"
           >
             {t("panel.endGroup")}
           </button>
@@ -3239,16 +3322,16 @@ function MainApp() {
                 aria-label={character.name}
                 title={character.name}
                 onClick={() => void selectGroupPartner(character.id)}
-                className="relative flex aspect-[4/3] w-full flex-col items-center justify-center gap-1 rounded-xl bg-gradient-to-br from-neutral-100 to-neutral-300 px-1 shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] transition hover:scale-[1.03]"
+                className="relative flex aspect-[4/3] w-full flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-gradient-to-br from-white/[0.10] to-white/[0.03] px-1 shadow-[0_6px_16px_-8px_rgba(0,0,0,0.6)] transition hover:scale-[1.03] hover:from-white/[0.14] hover:to-white/[0.06]"
               >
-                <span className="max-w-full truncate text-[11px] text-neutral-700">
+                <span className="max-w-full truncate text-[11px] text-white/85">
                   {character.name}
                 </span>
-                <span className="max-w-full truncate text-[10px] text-neutral-400">
+                <span className="max-w-full truncate text-[10px] text-white/40">
                   {modelLabel(character.modelId, t("panel.baseModel"))}
                 </span>
                 {groupPartnerId === character.id && (
-                  <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-neutral-800/80 text-[10px] text-white">
+                  <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400 text-[10px] text-emerald-950">
                     ✓
                   </span>
                 )}
@@ -3256,7 +3339,7 @@ function MainApp() {
             ))}
         </div>
 
-        <p className="mt-3 px-1 text-[10px] leading-[14px] text-neutral-500">
+        <p className="mt-3 px-1 text-[10px] leading-[14px] text-white/45">
           {t("panel.groupHint")}
         </p>
       </div>
@@ -3265,7 +3348,7 @@ function MainApp() {
 
   const micStatusNode = speech.showStatus && micPhase !== "off" && (
     <div
-      className={`mic-status pointer-events-none absolute right-3 top-3 z-30 max-w-[190px] rounded-full bg-white/25 px-2.5 py-1 text-[10px] font-medium text-neutral-700 backdrop-blur-2xl backdrop-saturate-150 ${micPhase}`}
+      className={`mic-status pointer-events-none absolute right-3 top-3 z-30 max-w-[190px] rounded-full border border-white/10 bg-[#17171a]/75 px-2.5 py-1 text-[10px] font-medium text-white/85 backdrop-blur-2xl backdrop-saturate-150 ${micPhase}`}
     >
       <span className="mic-dot mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle" />
       <span className="align-middle">
@@ -3710,26 +3793,91 @@ function MainApp() {
             onPointerDown={() => setPowerMenu(null)}
           />
           <div
-            className="fixed z-[81] w-[176px] rounded-xl bg-white/90 p-1 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl backdrop-saturate-150"
-            style={{
-              left: clamp(powerMenu.x, 8, Math.max(8, window.innerWidth - 184)),
-              top: clamp(powerMenu.y, 8, Math.max(8, window.innerHeight - 92)),
-            }}
+            className="nav-menu-pop fixed z-[81] flex w-[236px] flex-col gap-1.5 rounded-2xl border border-white/10 bg-[#17171a]/75 p-1.5 text-white/90 shadow-[0_28px_70px_-24px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.07)] backdrop-blur-2xl backdrop-saturate-150"
+            style={(() => {
+              const left =
+                powerMenu.placement === "right"
+                  ? powerMenu.right + POWER_MENU_GAP
+                  : Math.max(
+                      POWER_MENU_MARGIN,
+                      powerMenu.left - POWER_MENU_GAP - POWER_MENU_WIDTH,
+                    );
+              const top = clamp(
+                powerMenu.bottom - POWER_MENU_HEIGHT,
+                POWER_MENU_MARGIN,
+                Math.max(
+                  POWER_MENU_MARGIN,
+                  window.innerHeight - POWER_MENU_HEIGHT - POWER_MENU_MARGIN,
+                ),
+              );
+              return { left, top, width: POWER_MENU_WIDTH };
+            })()}
           >
+            <div className="flex rounded-xl bg-white/[0.07] p-0.5">
+              {(["api", "local"] as ModelMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={modelMode === mode}
+                  onClick={() => void applyModelMode(mode)}
+                  className={`flex-1 rounded-[10px] px-2 py-1.5 text-[12px] font-medium transition ${
+                    modelMode === mode
+                      ? "bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                      : "text-white/50 hover:text-white/80"
+                  }`}
+                >
+                  {t(mode === "api" ? "power.mode.api" : "power.mode.local")}
+                </button>
+              ))}
+            </div>
+
+            <div
+              role="status"
+              className={`flex items-center gap-2 rounded-xl border border-white/5 bg-white/[0.06] px-2.5 py-2 text-[12px] font-medium ${
+                powerStatusTone === "emerald"
+                  ? "text-emerald-200"
+                  : powerStatusTone === "amber"
+                    ? "text-amber-200"
+                    : powerStatusTone === "rose"
+                      ? "text-rose-200"
+                      : "text-white/55"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  powerStatusTone === "emerald"
+                    ? "bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]"
+                    : powerStatusTone === "amber"
+                      ? "bg-amber-300 shadow-[0_0_10px_rgba(252,211,77,0.75)]"
+                      : powerStatusTone === "rose"
+                        ? "bg-rose-400 shadow-[0_0_10px_rgba(251,113,133,0.8)]"
+                        : "bg-white/40"
+                }`}
+              />
+              <span>{t(powerStatusKey)}</span>
+            </div>
+
             <button
               type="button"
-              onClick={() => void startAi()}
-              className="w-full rounded-lg px-3 py-2 text-left text-[12px] text-neutral-700 transition hover:bg-neutral-200/70"
+              disabled={localBusy}
+              onClick={() => void (localLoaded ? stopLocalModel() : startLocalModel())}
+              className="w-full rounded-xl px-2.5 py-2 text-left text-[12px] font-medium text-white/85 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
-              {t("power.start")}
+              {localActionLabel}
             </button>
-            <button
-              type="button"
-              onClick={() => void startModelOnly()}
-              className="w-full rounded-lg px-3 py-2 text-left text-[12px] text-amber-800 transition hover:bg-amber-100/70"
-            >
-              {t("power.startWithoutAi")}
-            </button>
+
+            <div className="mt-0.5 border-t border-white/[0.08] pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPowerMenu(null);
+                  quitApplication();
+                }}
+                className="w-full rounded-xl px-2.5 py-2 text-left text-[12px] font-medium text-rose-300 transition hover:bg-rose-500/15"
+              >
+                {t("power.quit")}
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -3741,7 +3889,7 @@ function MainApp() {
             onPointerDown={() => setViewModeMenu(null)}
           />
           <div
-            className="fixed z-[81] w-[196px] rounded-xl bg-white/90 p-1 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl backdrop-saturate-150"
+            className="nav-menu-pop fixed z-[81] w-[196px] rounded-xl border border-white/10 bg-[#17171a]/80 p-1 text-white/90 shadow-[0_28px_70px_-24px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150"
             style={{
               left: clamp(viewModeMenu.x, 8, Math.max(8, window.innerWidth - 204)),
               top: clamp(viewModeMenu.y, 8, Math.max(8, window.innerHeight - 152)),
@@ -3757,8 +3905,8 @@ function MainApp() {
                 }}
                 className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[12px] transition ${
                   viewMode === option.id
-                    ? "bg-neutral-200/80 text-neutral-900"
-                    : "text-neutral-700 hover:bg-neutral-200/70"
+                    ? "bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                    : "text-white/60 hover:bg-white/10 hover:text-white/90"
                 }`}
               >
                 <img src={option.icon} alt="" draggable={false} className="h-4 w-4 shrink-0" />
@@ -3787,6 +3935,14 @@ function MainApp() {
             <circle cx="13" cy="8" r="1.35" />
           </svg>
         </button>
+      )}
+
+      {powerMenu && powerMenu.sideSpace > 0 && (
+        <div
+          aria-hidden="true"
+          className="shrink-0"
+          style={{ width: powerMenu.sideSpace }}
+        />
       )}
     </div>
   );

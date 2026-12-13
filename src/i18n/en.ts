@@ -81,8 +81,19 @@ export const en = {
   "crop.cancel": "Cancel",
   "crop.apply": "Apply",
 
-  "power.start": "Start",
-  "power.startWithoutAi": "Start without AI",
+  "power.mode.api": "API",
+  "power.mode.local": "Local AI",
+  "power.status.apiOn": "API is running",
+  "power.status.apiOff": "API is disabled",
+  "power.status.apiUnconfigured": "API is not configured",
+  "power.status.localOn": "Local AI is running",
+  "power.status.localOff": "Local AI is off",
+  "power.status.localStarting": "Local AI is loading…",
+  "power.status.localStopping": "Local AI is stopping…",
+  "power.status.localError": "Local AI error",
+  "power.enableLocal": "Enable local AI",
+  "power.disableLocal": "Disable local AI",
+  "power.quit": "Quit app",
 
   "resize.windowHeight": "Resize window height",
   "resize.chatWidth": "Resize chat width",
@@ -154,14 +165,16 @@ export const en = {
   "settings.dataFolderError": "Couldn't open the folder",
   "settings.version": "Version {version}",
   "settings.versionLoading": "Version …",
-  "settings.sectionHeader.model": "Model and API",
+  "settings.sectionHeader.model": "Local AI",
 
   "settings.nav.general": "General",
   "settings.nav.generalDescription":
     "Appearance, startup and app behavior.",
-  "settings.nav.model": "Model",
-  "settings.nav.modelDescription": "Local model and API connection.",
-  "settings.nav.vrm": "VRM models",
+  "settings.nav.model": "Local AI",
+  "settings.nav.modelDescription": "Local model and generation settings.",
+  "settings.nav.api": "API",
+  "settings.nav.apiDescription": "OpenAI-compatible connection.",
+  "settings.nav.vrm": "3D Models",
   "settings.nav.vrmDescription":
     "Model library. Upload as many as you like and assign them to characters.",
   "settings.nav.backgrounds": "Backgrounds",
@@ -176,10 +189,10 @@ export const en = {
   "settings.nav.group": "Conversation",
   "settings.nav.groupDescription":
     "Rules for a two-character conversation.",
-  "settings.nav.memory": "Memory",
+  "settings.nav.memory": "AI Memory",
   "settings.nav.memoryDescription":
     "Long-term facts about you and each character.",
-  "settings.nav.speech": "Speech",
+  "settings.nav.speech": "Speech to Text",
   "settings.nav.speechDescription":
     "Microphone, recognition engines and testing.",
   "settings.nav.tts": "Voiceover",

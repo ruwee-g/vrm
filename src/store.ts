@@ -260,9 +260,9 @@ export const characterActivitySettings = (
   character?: Character | null,
 ): CharacterActivitySettings => ({
   idleActivity: character?.idleActivity ?? true,
-  idleIntensity: character?.idleIntensity ?? "medium",
-  musicReactivity: character?.musicReactivity ?? true,
-  interactionResponses: character?.interactionResponses ?? true,
+  idleIntensity: "medium",
+  musicReactivity: true,
+  interactionResponses: true,
   proactive: character?.proactive ?? true,
 });
 
@@ -440,7 +440,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sceneId: DEFAULT_SCENE_ID,
   sceneTimeOfDay: DEFAULT_TIME_OF_DAY,
   viewMode: "default",
-  theme: "light",
+  theme: "dark",
   uiLanguage: "en",
   manualMusic: false,
   systemAudioDance: false,
@@ -502,6 +502,10 @@ export async function writeLayoutSettings(
 
 export async function openDataDir(): Promise<void> {
   await invoke("open_data_dir");
+}
+
+export async function quitApp(): Promise<void> {
+  await invoke("quit_app");
 }
 
 export async function setActiveCharacter(characterId: string): Promise<void> {
