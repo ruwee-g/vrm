@@ -23,16 +23,14 @@ env:
   NODE_VERSION: "22"
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
   RELEASE_NOTES: |
-    Alpha release with a fresh look and smarter controls.
+    Model compatibility update.
 
-    - Redesigned settings window and sidebar with a new dark theme and branding.
-    - New duotone navigation icons across the app.
-    - All navbar menus - backgrounds, scenes, outfits, characters, reactions, groups and display mode - now share the same dark glass style with smooth animations.
-    - New power menu: switch between API and local AI, see live status, start or stop the local model, and quit the app in one click.
-    - Smarter menu placement: opens to the right when there is room and flips left only at the screen edge.
-    - Pressing the same navbar button again closes its menu.
-    - AI mode stays in sync between the power menu and settings.
-    - Updated English and Russian translations.
+    - VRM 1.0 avatars now stand facing the camera instead of turning away.
+    - Arms rest naturally at the sides for both VRM 0.x and VRM 1.0 models.
+    - Finger poses, idle motion and reaction gestures look correct on VRM 1.0 models.
+    - Model previews render from the front for VRM 1.0 files.
+
+    VRM 0.x models keep working exactly as before.
 
 jobs:
   create-release:
