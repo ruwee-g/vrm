@@ -1,15 +1,15 @@
 {
-  "version": "0.1.1-alpha.2",
-  "notes": "Alpha release with scene/time-of-day selection, fixed app icon, universal GGUF launcher,\nrecommended model catalog, resumable model downloads, and Windows x64 support.\nWindows alpha: chat, GGUF models, TTS, notifications, and screenshots.\nSystem audio and local Parakeet STT are not available on Windows yet.\n",
-  "pub_date": "2026-12-06T20:23:19.901Z",
+  "version": "0.1.1-alpha.3",
+  "notes": "Alpha release with a fresh look and smarter controls.\n\n- Redesigned settings window and sidebar with a new dark theme and branding.\n- New duotone navigation icons across the app.\n- All navbar menus - backgrounds, scenes, outfits, characters, reactions, groups and display mode - now share the same dark glass style with smooth animations.\n- New power menu: switch between API and local AI, see live status, start or stop the local model, and quit the app in one click.\n- Smarter menu placement: opens to the right when there is room and flips left only at the screen edge.\n- Pressing the same navbar button again closes its menu.\n- AI mode stays in sync between the power menu and settings.\n- Updated English and Russian translations.\n",
+  "pub_date": "2026-12-13T00:24:41.539Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEErYTRJSnVFWlBPRnJ5OWJ0QkdQUnpCZjd3SFRUT3VVRUczK05SaC9rY2NaSHp5aWhScG4vNmNiMmlOUUpUMnp6Z3B2MFdHSSszRytJbUNac1J3SGdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTg4NTgwCWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYS5hcHAudGFyLmd6CXZlcnNpb246MC4xLjEtYWxwaGEuMgpTaXg0cTlvSi9xSWtLUDNRR1ZUTkY5ekxCdWJRcHRXSkxqMnphR3J0VjkzeUt5d0s1cUppc1AyTG9hOWQ1S3hPNmdIRzJManA0cS9PU0xiK01XcnBBZz09Cg==",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.2/LiveCompanion.Alpha.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUFBUdWxieEg0SXpRK2hiV1YyaUVNc3NVYUN6cnFQZW5ycEE0KzZrR1h2S2loek9MZWt3VEFPVGdNaFJXNkVZZjdMTlpZL1dUV3V6bEFkN0NHK0l2M2dFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTIxMzcyCWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYS5hcHAudGFyLmd6CXZlcnNpb246MC4xLjEtYWxwaGEuMwp5OHhRVk1EZE9yQkxhVDV0RjBLU004anhzNUtHQm5pL296dkFnQkx3enZGN1BkY29QOGxHR3RLVng2QlBLVDh5TGlJc1hkbW5FZThFejdXS1lZUlBCdz09Cg==",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.3/LiveCompanion.Alpha.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEJ0ZzcxTzcxdzgzWUNzc2s4dE1ITGRHc0l1RThmOThiVS9vNDNtbnZ4QUFodFNyemY2WkFrNFlwZmpwU0RNY2JJL2dLTDVScjRUNGg2SVJTOC83dGd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTg4NTY3CWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYV8wLjEuMS1hbHBoYS4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMS1hbHBoYS4yCnpvRTVpd2xSRng2UHFiSzVRVGx3VGxsWm9SRi9tVnlVSitVWlY4MnpWbTg5Mm9Wc2NXam8rWUplbkhCMldLaXpNVDdHS0dWQ0orVXFqQkIrMmliTEF3PT0K",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.2/LiveCompanion.Alpha_0.1.1-alpha.2_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEFaNExvY0hZWDE4OGRLZE5YWGpIaE96UWpSZlU4MmZhNlpVRVNIZ0xQNDJsalVnNEdFd2JsYXkxWlNXV0U0Q2E0T1NGbkVsQVpickpGVVlaYW1TUHdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTIxNDYyCWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYV8wLjEuMS1hbHBoYS4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMS1hbHBoYS4zCkN2SzVXTE9rVGxuQVUxOC9uSnZxUmFBSUxNOHkxWnlSVTV5cEo5MDFDbjJOWTc2WDNNM0grVkNMeVFhWHRoeUlTL2hGN0dKVUl5SVAxSFVOQmNjQ0NBPT0K",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.3/LiveCompanion.Alpha_0.1.1-alpha.3_x64-setup.exe"
     }
   }
 }
