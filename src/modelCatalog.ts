@@ -23,6 +23,19 @@ export type RecommendedMmproj = InstalledFileState & {
   sha256: string;
 };
 
+export type RecommendedSamplingDefaults = {
+  temperature: number;
+  topP: number;
+  topK: number;
+  minP: number;
+  repeatPenalty: number;
+  repeatLastN: number;
+  presencePenalty: number;
+  frequencyPenalty: number;
+  maxTokens: number;
+  seed: number;
+};
+
 export type RecommendedModelFamily = {
   id: string;
   name: string;
@@ -33,7 +46,9 @@ export type RecommendedModelFamily = {
   minRamGb: number;
   vision: boolean;
   multilingual: boolean;
+  uncensored: boolean;
   contextLength: number | null;
+  recommendedSampling: RecommendedSamplingDefaults | null;
   files: RecommendedQuant[];
   mmproj: RecommendedMmproj | null;
   installed: boolean;

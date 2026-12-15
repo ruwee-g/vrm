@@ -21,6 +21,29 @@ pub struct ModelCatalog {
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
+pub struct CatalogSamplingDefaults {
+    pub temperature: f32,
+    pub top_p: f32,
+    pub top_k: u32,
+    pub min_p: f32,
+    pub repeat_penalty: f32,
+    #[serde(default = "default_sampling_repeat_last_n")]
+    pub repeat_last_n: i32,
+    #[serde(default)]
+    pub presence_penalty: f32,
+    #[serde(default)]
+    pub frequency_penalty: f32,
+    #[serde(default)]
+    pub max_tokens: u32,
+    #[serde(default = "default_sampling_seed")]
+    pub seed: i64,
+}
+
+fn default_sampling_repeat_last_n() -> i32 { 64 }
+fn default_sampling_seed() -> i64 { -1 }
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogFamily {
     pub id: String,
     pub name: String,
@@ -32,7 +55,11 @@ pub struct CatalogFamily {
     pub vision: bool,
     pub multilingual: bool,
     #[serde(default)]
+    pub uncensored: bool,
+    #[serde(default)]
     pub context_length: Option<u32>,
+    #[serde(default)]
+    pub recommended_sampling: Option<CatalogSamplingDefaults>,
     pub files: Vec<CatalogFile>,
     #[serde(default)]
     pub mmproj: Option<CatalogMmproj>,
@@ -56,7 +83,7 @@ pub struct CatalogMmproj {
     pub sha256: String,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RecommendedModels {
     pub version: u32,
@@ -64,7 +91,22 @@ pub struct RecommendedModels {
     pub families: Vec<RecommendedFamily>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendedSamplingDefaults {
+    pub temperature: f32,
+    pub top_p: f32,
+    pub top_k: u32,
+    pub min_p: f32,
+    pub repeat_penalty: f32,
+    pub repeat_last_n: i32,
+    pub presence_penalty: f32,
+    pub frequency_penalty: f32,
+    pub max_tokens: u32,
+    pub seed: i64,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RecommendedFamily {
     pub id: String,
@@ -76,7 +118,9 @@ pub struct RecommendedFamily {
     pub min_ram_gb: u32,
     pub vision: bool,
     pub multilingual: bool,
+    pub uncensored: bool,
     pub context_length: Option<u32>,
+    pub recommended_sampling: Option<RecommendedSamplingDefaults>,
     pub files: Vec<RecommendedQuant>,
     pub mmproj: Option<RecommendedMmproj>,
     pub installed: bool,
@@ -223,7 +267,20 @@ pub(crate) fn build_view(catalog: &ModelCatalog, root: &Path) -> RecommendedMode
                 min_ram_gb: family.min_ram_gb,
                 vision: family.vision,
                 multilingual: family.multilingual,
+                uncensored: family.uncensored,
                 context_length: family.context_length,
+                recommended_sampling: family.recommended_sampling.as_ref().map(|s| RecommendedSamplingDefaults {
+                    temperature: s.temperature,
+                    top_p: s.top_p,
+                    top_k: s.top_k,
+                    min_p: s.min_p,
+                    repeat_penalty: s.repeat_penalty,
+                    repeat_last_n: s.repeat_last_n,
+                    presence_penalty: s.presence_penalty,
+                    frequency_penalty: s.frequency_penalty,
+                    max_tokens: s.max_tokens,
+                    seed: s.seed,
+                }),
                 files,
                 mmproj,
                 installed,
@@ -327,6 +384,25 @@ fn validate_catalog(catalog: &ModelCatalog) -> Result<(), String> {
                 "У семейства {} некорректная длина контекста",
                 family.id
             ));
+        }
+        if let Some(sampling) = &family.recommended_sampling {
+            let valid = (0.0..=2.0).contains(&sampling.temperature)
+                && (0.0..=1.0).contains(&sampling.top_p)
+                && sampling.top_k <= 256
+                && (0.0..=1.0).contains(&sampling.min_p)
+                && (0.0..=2.0).contains(&sampling.repeat_penalty)
+                && (0..=4096).contains(&sampling.repeat_last_n)
+                && (-2.0..=2.0).contains(&sampling.presence_penalty)
+                && (-2.0..=2.0).contains(&sampling.frequency_penalty)
+                && sampling.max_tokens <= 32768
+                && sampling.seed >= -1;
+            if !valid {
+                return Err(tr!(
+                    "Model family {} has invalid recommended sampling defaults",
+                    "У семейства {} некорректные рекомендуемые параметры генерации",
+                    family.id
+                ));
+            }
         }
         if family.files.is_empty() {
             return Err(tr!(
@@ -472,7 +548,20 @@ mod tests {
                 min_ram_gb: 4,
                 vision: false,
                 multilingual: false,
+                uncensored: false,
                 context_length: Some(4_096),
+                recommended_sampling: Some(CatalogSamplingDefaults {
+                    temperature: 0.7,
+                    top_p: 0.9,
+                    top_k: 40,
+                    min_p: 0.05,
+                    repeat_penalty: 1.1,
+                    repeat_last_n: 64,
+                    presence_penalty: 0.0,
+                    frequency_penalty: 0.0,
+                    max_tokens: 0,
+                    seed: -1,
+                }),
                 files: vec![CatalogFile {
                     id: "q4".to_string(),
                     quant: "Q4_0".to_string(),
@@ -489,7 +578,7 @@ mod tests {
     fn embedded_catalog_is_valid() {
         let catalog = raw_catalog().unwrap();
         assert_eq!(catalog.version, 1);
-        assert!(catalog.families.iter().any(|family| family.id == "gemma-3-4b-qat"));
+        assert!(catalog.families.iter().any(|family| family.id == "qwen3-4b"));
     }
 
     #[test]
@@ -570,9 +659,9 @@ mod tests {
 
     #[test]
     fn finds_quant_by_id() {
-        let (family, file) = find_quant("gemma-3-4b-qat", "q4_0").unwrap();
-        assert_eq!(family.id, "gemma-3-4b-qat");
-        assert_eq!(file.quant, "Q4_0");
-        assert!(find_quant("gemma-3-4b-qat", "missing").is_none());
+        let (family, file) = find_quant("qwen3-4b", "q4_k_m").unwrap();
+        assert_eq!(family.id, "qwen3-4b");
+        assert_eq!(file.quant, "Q4_K_M");
+        assert!(find_quant("qwen3-4b", "missing").is_none());
     }
 }

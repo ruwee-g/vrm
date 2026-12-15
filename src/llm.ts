@@ -12,7 +12,31 @@ import type {
   Character,
   ChatMessage,
   GroupResponseLength,
+  LocalLlmSamplingSettings,
 } from "./store";
+import { DEFAULT_LOCAL_LLM_SAMPLING, normalizeLocalLlmSamplingSettings } from "./store";
+import { findQuantByPath } from "./modelCatalog";
+import catalogJson from "../src-tauri/resources/model-catalog.json";
+
+type CatalogJsonFamily = { id: string; recommendedSampling?: LocalLlmSamplingSettings; files: Array<{ file: string }> };
+
+const CATALOG_SAMPLING_BY_FILE = (() => {
+  const map = new Map<string, LocalLlmSamplingSettings>();
+  const families = ((catalogJson as { families?: CatalogJsonFamily[] }).families ?? []);
+  for (const family of families) {
+    const sampling = family.recommendedSampling;
+    if (!sampling) continue;
+    for (const file of family.files ?? []) {
+      if (file?.file) map.set(file.file.toLowerCase(), normalizeLocalLlmSamplingSettings(sampling));
+    }
+  }
+  return map;
+})();
+
+function recommendedSamplingForPath(path: string): LocalLlmSamplingSettings | null {
+  const name = (path.split(/[\\/]/).pop() ?? path).toLowerCase();
+  return CATALOG_SAMPLING_BY_FILE.get(name) ?? null;
+}
 import type { ScenePrompt } from "./scenes";
 
 export type LlmErrorCode = "missingConfig" | "cancelled" | "emptyResponse";
@@ -445,6 +469,25 @@ async function requestViaApi(
   }
 }
 
+function resolveLocalChatSampling(
+  settings: AppSettings,
+  catalogFamilies: Parameters<typeof findQuantByPath>[0] | null | undefined,
+): LocalLlmSamplingSettings {
+  const path = settings.ggufPath?.trim();
+  if (path) {
+    const saved = settings.localModelSamplingByPath?.[path];
+    if (saved) return normalizeLocalLlmSamplingSettings(saved);
+    if (catalogFamilies && catalogFamilies.length > 0) {
+      const match = findQuantByPath(catalogFamilies, path);
+      const recommended = match?.family.recommendedSampling;
+      if (recommended) return normalizeLocalLlmSamplingSettings(recommended);
+    }
+    const fromCatalog = recommendedSamplingForPath(path);
+    if (fromCatalog) return fromCatalog;
+  }
+  return { ...DEFAULT_LOCAL_LLM_SAMPLING };
+}
+
 async function postChatCompletion(
   settings: AppSettings,
   body: Record<string, unknown>,
@@ -452,13 +495,32 @@ async function postChatCompletion(
   keepReactions = true,
   onDelta?: (delta: string) => void,
   temperature = 1,
+  localSampling?: LocalLlmSamplingSettings | null,
 ): Promise<string> {
   let content: string;
   if (settings.modelMode === "api") {
     content = await requestViaApi(settings, body, signal, temperature);
     if (onDelta && content) onDelta(content);
   } else {
-    content = await fetchChatCompletion(settings, body, signal, onDelta);
+    const localBody = localSampling
+      ? (() => {
+          const b: Record<string, unknown> = {
+            ...body,
+            temperature: localSampling.temperature,
+            top_p: localSampling.topP,
+            top_k: localSampling.topK,
+            min_p: localSampling.minP,
+            repeat_penalty: localSampling.repeatPenalty,
+            repeat_last_n: localSampling.repeatLastN,
+            presence_penalty: localSampling.presencePenalty,
+            frequency_penalty: localSampling.frequencyPenalty,
+          };
+          if (localSampling.maxTokens > 0) b.max_tokens = localSampling.maxTokens;
+          if (localSampling.seed >= 0) b.seed = localSampling.seed;
+          return b;
+        })()
+      : body;
+    content = await fetchChatCompletion(settings, localBody, signal, onDelta);
   }
   const text = stripReasoning(content, keepReactions);
   if (!text) throw new LlmError("emptyResponse", "The model returned an empty response");
@@ -531,7 +593,8 @@ export async function requestChatReply({
   scene,
   signal,
   onDelta,
-}: ChatRequest): Promise<string> {
+  catalogFamilies,
+}: ChatRequest & { catalogFamilies?: Parameters<typeof findQuantByPath>[0] | null }): Promise<string> {
   const recent = trimRecent(history);
   const snippets = keywordSnippets(history, recent.length, settings);
   const systemText = characterSystemText(character, settings);
@@ -583,6 +646,8 @@ export async function requestChatReply({
     signal,
     true,
     onDelta,
+    1,
+    settings.modelMode === "local" ? resolveLocalChatSampling(settings, catalogFamilies) : null,
   );
 }
 
@@ -640,7 +705,8 @@ export async function requestProactiveReply({
   kind,
   scene,
   signal,
-}: ProactiveReplyArgs): Promise<string> {
+  catalogFamilies,
+}: ProactiveReplyArgs & { catalogFamilies?: Parameters<typeof findQuantByPath>[0] | null }): Promise<string> {
   const content = buildProactiveSystemText({ settings, character, history, kind, scene });
 
   const controller = new AbortController();
@@ -659,6 +725,10 @@ export async function requestProactiveReply({
         max_tokens: 160,
       },
       controller.signal,
+      true,
+      undefined,
+      1,
+      settings.modelMode === "local" ? resolveLocalChatSampling(settings, catalogFamilies) : null,
     );
   } finally {
     signal?.removeEventListener("abort", forwardAbort);
@@ -814,7 +884,8 @@ export async function requestGroupChatReply({
   summary,
   scene,
   signal,
-}: GroupChatRequest): Promise<string> {
+  catalogFamilies,
+}: GroupChatRequest & { catalogFamilies?: Parameters<typeof findQuantByPath>[0] | null }): Promise<string> {
   const config = groupConfig(settings);
   const recent = trimRecent(history, config.historyDepth);
   const snippets = keywordSnippets(history, recent.length, settings);
@@ -858,6 +929,9 @@ export async function requestGroupChatReply({
     },
     signal,
     config.reactions,
+    undefined,
+    1,
+    settings.modelMode === "local" ? resolveLocalChatSampling(settings, catalogFamilies) : null,
   );
 }
 

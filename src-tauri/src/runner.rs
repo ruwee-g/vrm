@@ -74,6 +74,7 @@ pub enum ReasoningMode {
     Low,
     Medium,
     High,
+    XHigh,
 }
 
 impl Default for ReasoningMode {
@@ -359,12 +360,16 @@ pub fn build_model_args(
                 ReasoningMode::Off => {
                     push_pair(&mut args, "--reasoning", "off");
                 }
-                ReasoningMode::Low | ReasoningMode::Medium | ReasoningMode::High => {
+                ReasoningMode::Low
+                | ReasoningMode::Medium
+                | ReasoningMode::High
+                | ReasoningMode::XHigh => {
                     push_pair(&mut args, "--reasoning", "on");
                     let effort = match config.reasoning {
                         ReasoningMode::Low => "low",
                         ReasoningMode::Medium => "medium",
                         ReasoningMode::High => "high",
+                        ReasoningMode::XHigh => "xhigh",
                         ReasoningMode::Off => "off",
                     };
                     push_pair(&mut args, "--reasoning-effort", effort);

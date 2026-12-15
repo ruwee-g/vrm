@@ -23,14 +23,12 @@ env:
   NODE_VERSION: "22"
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
   RELEASE_NOTES: |
-    Model compatibility update.
+    Local AI update.
 
-    - VRM 1.0 avatars now stand facing the camera instead of turning away.
-    - Arms rest naturally at the sides for both VRM 0.x and VRM 1.0 models.
-    - Finger poses, idle motion and reaction gestures look correct on VRM 1.0 models.
-    - Model previews render from the front for VRM 1.0 files.
-
-    VRM 0.x models keep working exactly as before.
+    - Local GGUF model catalog (Hugging Face) with family/size/uncensored filters, quant selection, download progress, cancel, and auto-select after download.
+    - Advanced Local AI settings: model selector, local LLM server port, and reasoning level (off/low/medium/high/xhigh).
+    - Per-model chat sampling settings (temperature, top_p, top_k, min_p, repeat penalty, repeat_last_n, presence/frequency penalties, max_tokens, seed) with auto-save.
+    - Recommended defaults for catalog models (HF model-card based) and Reset to default; custom GGUF models supported.
 
 jobs:
   create-release:

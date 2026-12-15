@@ -149,7 +149,7 @@ describe("requestProactiveReply", () => {
     expect(body.messages[0].role).toBe("system");
     expect(body.messages[0].content).toContain("Ты Аня, добрая и спокойная.");
     expect(body.messages[0].content).not.toContain(USER_MARKER);
-    expect(body.temperature).toBe(0.8);
+    expect(body.temperature).toBe(0.7);
     expect(body.max_tokens).toBe(160);
   });
 });

@@ -166,6 +166,7 @@ enum Reasoning {
     Low,
     Medium,
     High,
+    Xhigh,
 }
 
 impl Default for Reasoning {
@@ -523,6 +524,59 @@ struct MemorySettings {
     max_items: u32,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct LocalLlmSamplingSettings {
+    #[serde(default = "default_sampling_temperature")]
+    temperature: f32,
+    #[serde(default = "default_sampling_top_p")]
+    top_p: f32,
+    #[serde(default = "default_sampling_top_k")]
+    top_k: u32,
+    #[serde(default = "default_sampling_min_p")]
+    min_p: f32,
+    #[serde(default = "default_sampling_repeat_penalty")]
+    repeat_penalty: f32,
+    #[serde(default = "default_sampling_repeat_last_n")]
+    repeat_last_n: i32,
+    #[serde(default = "default_sampling_presence_penalty")]
+    presence_penalty: f32,
+    #[serde(default = "default_sampling_frequency_penalty")]
+    frequency_penalty: f32,
+    #[serde(default = "default_sampling_max_tokens")]
+    max_tokens: u32,
+    #[serde(default = "default_sampling_seed")]
+    seed: i64,
+}
+
+fn default_sampling_temperature() -> f32 { 0.7 }
+fn default_sampling_top_p() -> f32 { 0.9 }
+fn default_sampling_top_k() -> u32 { 40 }
+fn default_sampling_min_p() -> f32 { 0.05 }
+fn default_sampling_repeat_penalty() -> f32 { 1.1 }
+fn default_sampling_repeat_last_n() -> i32 { 64 }
+fn default_sampling_presence_penalty() -> f32 { 0.0 }
+fn default_sampling_frequency_penalty() -> f32 { 0.0 }
+fn default_sampling_max_tokens() -> u32 { 0 }
+fn default_sampling_seed() -> i64 { -1 }
+
+impl Default for LocalLlmSamplingSettings {
+    fn default() -> Self {
+        Self {
+            temperature: default_sampling_temperature(),
+            top_p: default_sampling_top_p(),
+            top_k: default_sampling_top_k(),
+            min_p: default_sampling_min_p(),
+            repeat_penalty: default_sampling_repeat_penalty(),
+            repeat_last_n: default_sampling_repeat_last_n(),
+            presence_penalty: default_sampling_presence_penalty(),
+            frequency_penalty: default_sampling_frequency_penalty(),
+            max_tokens: default_sampling_max_tokens(),
+            seed: default_sampling_seed(),
+        }
+    }
+}
+
 fn default_memory_enabled() -> bool {
     true
 }
@@ -626,6 +680,8 @@ struct AppSettings {
     model_mode: ModelMode,
     #[serde(default)]
     api: ApiSettings,
+    #[serde(default)]
+    local_model_sampling_by_path: std::collections::HashMap<String, LocalLlmSamplingSettings>,
 }
 
 fn default_runner_path() -> String {
@@ -698,6 +754,7 @@ impl Default for AppSettings {
             memory: MemorySettings::default(),
             model_mode: ModelMode::default(),
             api: ApiSettings::default(),
+            local_model_sampling_by_path: std::collections::HashMap::new(),
         }
     }
 }
@@ -2963,6 +3020,7 @@ fn start_model(
             Reasoning::Low => runner::ReasoningMode::Low,
             Reasoning::Medium => runner::ReasoningMode::Medium,
             Reasoning::High => runner::ReasoningMode::High,
+            Reasoning::Xhigh => runner::ReasoningMode::XHigh,
         },
         gpu_layers: settings.gpu_layers,
         threads: settings.threads,

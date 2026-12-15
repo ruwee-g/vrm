@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -56,32 +56,25 @@ import {
   apiListModels,
   base64ToArrayBuffer,
   cancelSpeechDownload,
-  cancelModelDownload,
   cancelTtsDownload,
-  characterModelIds,
-  clearChat,
+  characterModelIds,  clearChat,
   dataUrlBytes,
   deleteBackground,
   deleteMemories,
-  deleteRecommendedModel,
   deleteSpeechModel,
   deleteTtsModel,
   deleteTtsRunner,
   deleteVrmModel,
-  downloadLlmRunner,
-  downloadRecommendedModel,
   downloadSpeechModel,
   downloadTtsModel,
   downloadTtsRunner,
   emptyCharacterBackgrounds,
-  findMmproj,
-  inspectGguf,
   listBackgrounds,
   listGroupChats,
   listRecommendedModels,
+  downloadRecommendedModel,
+  cancelModelDownload,
   listVrmModels,
-  llmRunnerInfo,
-  modelStatus,
   normalizeCharacterBackgrounds,
   openDataDir,
   readBackground,
@@ -93,7 +86,6 @@ import {
   readSettings,
   renameBackground,
   renameVrmModel,
-  runnerInfo,
   saveBackground,
   saveVrmModel,
   saveVrmPreview,
@@ -101,11 +93,9 @@ import {
   speechDebug,
   speechModelInfo,
   speechRuntimeInfo,
-  startModel,
   sttStart,
   sttStatus,
   sttStop,
-  stopModel,
   transcribeAudio,
   ttsModelsInfo,
   ttsReferenceBase64,
@@ -114,7 +104,6 @@ import {
   ttsStatus,
   ttsStop,
   validateGguf,
-  validateRunner,
   writeCharacterBackgrounds,
   writeCharacters,
   writeMemories,
@@ -125,20 +114,18 @@ import {
   type Character,
   type CharacterBackgrounds,
   type ChatAppearance,
-  type ContextMode,
-  type GgufInfo,
   type GroupChatInfo,
   type GroupResponseLength,
   type GroupSettings,
-  type KvCache,
   type MemorySettings,
+  type LocalLlmSamplingSettings,
+  DEFAULT_LOCAL_LLM_SAMPLING,
+  normalizeLocalLlmSamplingSettings,
   type ModelMode,
   type ModelStatus,
   type NavbarVisibility,
   type PersonaSettings,
   type Reasoning,
-  type RunnerFlavor,
-  type RunnerInfo,
   type SpeechDownloadProgress,
   type SpeechEngine,
   type SpeechModelInfo,
@@ -155,17 +142,12 @@ import {
 import {
   MODEL_DOWNLOAD_PROGRESS_EVENT,
   findQuantByPath,
-  formatBytes,
-  quantById,
-  quantTier,
   sortFamilies,
   sortQuants,
   type ModelDownloadProgress,
-  type QuantTier,
   type RecommendedModelFamily,
 } from "./modelCatalog";
 import {
-  isWindows,
   loadPlatformInfo,
   platformCapabilities,
   type PlatformCapabilities,
@@ -193,34 +175,11 @@ import {
 } from "./navbarButtons";
 import { renderVrmPreview, VrmPreviewError } from "./vrmPreview";
 
-const CONTEXT_SIZES = [2048, 4096, 8192, 16384, 32768, 65536];
-const KV_CACHES: KvCache[] = ["f16", "q8_0"];
-const REASONINGS: Reasoning[] = ["off", "low", "medium", "high"];
-const CONTEXT_MODES: ContextMode[] = ["auto", "manual"];
-const RUNNER_FLAVORS: RunnerFlavor[] = ["cpu", "cuda"];
-const CONTEXT_MODE_LABELS: Record<ContextMode, TranslationKey> = {
-  auto: "settings.model.local.contextAuto",
-  manual: "settings.model.local.contextManual",
-};
-const RUNNER_FLAVOR_LABELS: Record<RunnerFlavor, TranslationKey> = {
-  cpu: "settings.model.local.runnerFlavorCpu",
-  cuda: "settings.model.local.runnerFlavorCuda",
-};
-const QUANT_TIER_LABELS: Record<QuantTier, TranslationKey> = {
-  compact: "settings.model.local.tier.compact",
-  balanced: "settings.model.local.tier.balanced",
-  quality: "settings.model.local.tier.quality",
-};
 const GROUP_LENGTHS: GroupResponseLength[] = ["short", "normal", "detailed"];
 const GROUP_LENGTH_LABELS: Record<GroupResponseLength, TranslationKey> = {
   short: "settings.group.length.short",
   normal: "settings.group.length.normal",
   detailed: "settings.group.length.detailed",
-};
-const MODEL_MODES: ModelMode[] = ["local", "api"];
-const MODEL_MODE_LABELS: Record<ModelMode, TranslationKey> = {
-  local: "settings.model.mode.local",
-  api: "settings.model.mode.api",
 };
 const API_PRESETS: Array<{
   label: string;
@@ -1289,6 +1248,16 @@ export default function Settings() {
     total: number;
   } | null>(null);
   const [modelNotice, setModelNotice] = useState("");
+  const [modelAdvanced, setModelAdvanced] = useState(false);
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [downloadFamily, setDownloadFamily] = useState("all");
+  const [downloadSizeMax, setDownloadSizeMax] = useState(30);
+  const [downloadUncensoredOnly, setDownloadUncensoredOnly] = useState(false);
+  const [selectedDownloadModel, setSelectedDownloadModel] = useState<string | null>(null);
+  const [selectedDownloadQuant, setSelectedDownloadQuant] = useState<string | null>(null);
+  const [modelDownload, setModelDownload] = useState<ModelDownloadProgress | null>(null);
+  const [downloadBusy, setDownloadBusy] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
   const [renamingModel, setRenamingModel] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [backgrounds, setBackgrounds] = useState<BackgroundInfo[]>([]);
@@ -1309,21 +1278,12 @@ export default function Settings() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [section, setSection] = useState<SectionId>("general");
   const [ggufExists, setGgufExists] = useState<boolean | null>(null);
-  const [runnerExists, setRunnerExists] = useState<boolean | null>(null);
   const [catalogFamilies, setCatalogFamilies] = useState<RecommendedModelFamily[]>([]);
-  const [catalogLoading, setCatalogLoading] = useState(true);
-  const [catalogError, setCatalogError] = useState("");
-  const [familyId, setFamilyId] = useState("");
-  const [quantId, setQuantId] = useState("");
-  const [modelDownload, setModelDownload] = useState<ModelDownloadProgress | null>(null);
-  const [llmRunner, setLlmRunner] = useState<RunnerInfo | null>(null);
-  const [runnerBusy, setRunnerBusy] = useState(false);
-  const [ggufInfo, setGgufInfo] = useState<GgufInfo | null>(null);
-  const [autoMmproj, setAutoMmproj] = useState<string | null>(null);
+  const [_catalogLoading, setCatalogLoading] = useState(true);
+  void _catalogLoading;
+  const [_catalogError, setCatalogError] = useState("");
+  void _catalogError;
   const [platformCaps, setPlatformCaps] = useState<PlatformCapabilities | null>(null);
-  const [platformIsWindows, setPlatformIsWindows] = useState(false);
-  const [status, setStatus] = useState<ModelStatus>({ status: "idle", message: "" });
-  const [loading, setLoading] = useState(false);
   const [avatarError, setAvatarError] = useState("");
   const [dataDirError, setDataDirError] = useState("");
   const [chatNotice, setChatNotice] = useState("");
@@ -1405,7 +1365,6 @@ export default function Settings() {
   const speechTestTextRef = useRef("");
   const speechTestRunRef = useRef(0);
   const ttsTestRunRef = useRef(0);
-  const catalogSelectionTouchedRef = useRef(false);
   const localTestRecorderRef = useRef<LocalMicRecorder | null>(null);
   const personaPreviewName = settings.persona?.name?.trim() || "User";
 
@@ -1564,9 +1523,6 @@ export default function Settings() {
       .catch(() => {});
     void listBackgrounds()
       .then(setBackgrounds)
-      .catch(() => {});
-    void modelStatus()
-      .then(setStatus)
       .catch(() => {});
   }, []);
 
@@ -1750,24 +1706,6 @@ export default function Settings() {
   }, [backgroundCropSource]);
 
   useEffect(() => {
-    if (status.status === "loading") return;
-    const timer = window.setInterval(() => {
-      void modelStatus()
-        .then((next) => {
-          setStatus((current) =>
-            current.status === "loading"
-              ? current
-              : current.status === next.status && current.message === next.message
-                ? current
-                : next,
-          );
-        })
-        .catch(() => {});
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [status.status]);
-
-  useEffect(() => {
     void refreshSpeechState(settings.speech.localQuant);
   }, [settings.speech.localQuant]);
 
@@ -1810,16 +1748,6 @@ export default function Settings() {
       .then(setGgufExists)
       .catch(() => setGgufExists(false));
   }, [settings.ggufPath]);
-
-  useEffect(() => {
-    if (!settings.runnerPath) {
-      setRunnerExists(null);
-      return;
-    }
-    void validateRunner(settings.runnerPath)
-      .then(setRunnerExists)
-      .catch(() => setRunnerExists(false));
-  }, [settings.runnerPath]);
 
   useEffect(() => {
     if (!avatarCropSource) {
@@ -2065,66 +1993,11 @@ export default function Settings() {
     void loadPlatformInfo().then((info) => {
       if (!active) return;
       setPlatformCaps(platformCapabilities(info));
-      setPlatformIsWindows(isWindows(info));
     });
     return () => {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (!catalogFamilies.length || catalogSelectionTouchedRef.current) return;
-    const match = settings.ggufPath
-      ? findQuantByPath(catalogFamilies, settings.ggufPath)
-      : null;
-    const family = match?.family ?? catalogFamilies[0];
-    const quant = match?.quant ?? sortQuants(family.files)[0] ?? null;
-    setFamilyId(family.id);
-    setQuantId(quant?.id ?? "");
-  }, [catalogFamilies, settings.ggufPath]);
-
-  useEffect(() => {
-    if (!settings.ggufPath) {
-      setGgufInfo(null);
-      setAutoMmproj(null);
-      return;
-    }
-    let active = true;
-    void inspectGguf(settings.ggufPath)
-      .then((info) => {
-        if (active) setGgufInfo(info);
-      })
-      .catch(() => {
-        if (active) setGgufInfo(null);
-      });
-    void findMmproj(settings.ggufPath)
-      .then((found) => {
-        if (active) setAutoMmproj(found);
-      })
-      .catch(() => {
-        if (active) setAutoMmproj(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [settings.ggufPath]);
-
-  useEffect(() => {
-    let active = true;
-    const request = settings.runnerPath
-      ? runnerInfo(settings.runnerPath)
-      : llmRunnerInfo();
-    void request
-      .then((info) => {
-        if (active) setLlmRunner(info);
-      })
-      .catch(() => {
-        if (active) setLlmRunner(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [settings.runnerPath]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -2734,137 +2607,59 @@ export default function Settings() {
           },
         ],
       });
-      if (typeof path === "string") updateSettings({ ggufPath: path });
+      if (typeof path === "string") selectAvailableModel(path);
     } catch (error) {
       console.error("Не удалось выбрать файл модели", error);
     }
   };
 
-  const pickRunner = async () => {
-    try {
-      const path = await open({
-        multiple: false,
-        title: t("settings.model.local.pickRunnerTitle"),
-      });
-      if (typeof path === "string") updateSettings({ runnerPath: path });
-    } catch (error) {
-      console.error("Не удалось выбрать llama-server", error);
+
+  const resolveSamplingDefaultsForPath = (path: string): LocalLlmSamplingSettings => {
+    const match = path ? findQuantByPath(catalogFamilies, path) : null;
+    if (match?.family.recommendedSampling) {
+      return normalizeLocalLlmSamplingSettings(match.family.recommendedSampling);
     }
+    return { ...DEFAULT_LOCAL_LLM_SAMPLING };
   };
 
-  const pickMmproj = async () => {
-    try {
-      const path = await open({
-        multiple: false,
-        title: t("settings.model.local.pickMmprojTitle"),
-        filters: [
-          {
-            name: t("settings.model.local.pickMmprojFilter"),
-            extensions: ["gguf"],
-          },
-        ],
-      });
-      if (typeof path === "string") updateSettings({ mmprojPath: path });
-    } catch (error) {
-      console.error("Не удалось выбрать файл mmproj", error);
+  const selectAvailableModel = (path: string) => {
+    const match = path ? findQuantByPath(catalogFamilies, path) : null;
+    if (match) {
+      const patch: Partial<AppSettings> = {
+        ggufPath: path,
+        localVision: match.family.vision,
+        mmprojPath: match.family.vision ? (match.family.mmproj?.path ?? "") : "",
+      };
+      const existing = (settings.localModelSamplingByPath ?? {})[path];
+      if (!existing && match.family.recommendedSampling) {
+        patch.localModelSamplingByPath = {
+          ...(settings.localModelSamplingByPath ?? {}),
+          [path]: normalizeLocalLlmSamplingSettings(match.family.recommendedSampling),
+        };
+      }
+      updateSettings(patch);
+    } else {
+      const patch: Partial<AppSettings> = {
+        ggufPath: path,
+        localVision: false,
+        mmprojPath: "",
+      };
+      if (path.trim()) {
+        const existing = (settings.localModelSamplingByPath ?? {})[path];
+        if (!existing) {
+          patch.localModelSamplingByPath = {
+            ...(settings.localModelSamplingByPath ?? {}),
+            [path]: { ...DEFAULT_LOCAL_LLM_SAMPLING },
+          };
+        }
+      }
+      updateSettings(patch);
     }
-  };
 
-  const selectCatalogFamily = (id: string) => {
-    const family = catalogFamilies.find((item) => item.id === id);
-    catalogSelectionTouchedRef.current = true;
-    setFamilyId(id);
-    setQuantId(family ? (sortQuants(family.files)[0]?.id ?? "") : "");
-  };
-
-  const selectCatalogQuant = (id: string) => {
-    catalogSelectionTouchedRef.current = true;
-    setQuantId(id);
-  };
-
-  const downloadSelectedModel = async () => {
-    if (!familyId || !quantId) return;
-    try {
-      const payload = await downloadRecommendedModel(familyId, quantId);
-      setCatalogFamilies(sortFamilies(payload.families));
-    } catch (error) {
-      setModelNotice(error instanceof Error ? error.message : String(error));
-    }
-  };
-
-  const cancelSelectedDownload = async () => {
-    try {
-      await cancelModelDownload();
-    } catch (error) {
-      setModelNotice(error instanceof Error ? error.message : String(error));
-    }
-  };
-
-  const useSelectedModel = () => {
-    const family = catalogFamilies.find((item) => item.id === familyId);
-    const quant = family ? quantById(family, quantId) : null;
-    if (!family || !quant) return;
-    updateSettings({
-      ggufPath: quant.path,
-      localVision: family.vision,
-      mmprojPath: family.vision ? (family.mmproj?.path ?? "") : "",
-    });
-    setStatus({ status: "idle", message: "" });
-    setModelNotice(t("settings.model.local.selectedNotice"));
-  };
-
-  const removeSelectedModel = async () => {
-    if (!familyId || !quantId) return;
-    try {
-      const payload = await deleteRecommendedModel(familyId, quantId);
-      setCatalogFamilies(sortFamilies(payload.families));
-    } catch (error) {
-      setModelNotice(error instanceof Error ? error.message : String(error));
-    }
+    setModelNotice("");
   };
 
   void toggleSystemAudioDance;
-  void downloadSelectedModel;
-  void cancelSelectedDownload;
-  void useSelectedModel;
-  void removeSelectedModel;
-
-  const installLlmRunner = async () => {
-    setRunnerBusy(true);
-    setModelNotice("");
-    try {
-      const info = await downloadLlmRunner();
-      setLlmRunner(info);
-      updateSettings({ runnerPath: info.path });
-    } catch (error) {
-      setModelNotice(error instanceof Error ? error.message : String(error));
-    } finally {
-      setRunnerBusy(false);
-    }
-  };
-
-  const loadModel = async () => {
-    setLoading(true);
-    setStatus({ status: "loading", message: t("settings.model.local.loading") });
-    try {
-      setStatus(await startModel());
-    } catch (error) {
-      setStatus({ status: "error", message: String(error) });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const unloadModel = async () => {
-    setLoading(true);
-    try {
-      setStatus(await stopModel());
-    } catch (error) {
-      setStatus({ status: "error", message: String(error) });
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const refreshVrmModels = async () => {
     const names = await listVrmModels();
@@ -3382,9 +3177,6 @@ export default function Settings() {
   const groupLengthLabels = Object.fromEntries(
     GROUP_LENGTHS.map((value) => [value, t(GROUP_LENGTH_LABELS[value])]),
   ) as Record<GroupResponseLength, string>;
-  const modelModeLabels = Object.fromEntries(
-    MODEL_MODES.map((value) => [value, t(MODEL_MODE_LABELS[value])]),
-  ) as Record<ModelMode, string>;
 
   const selected = characters.find((character) => character.id === selectedId) ?? null;
   const memorySettings = { ...DEFAULT_MEMORY_SETTINGS, ...settings.memory };
@@ -3414,24 +3206,174 @@ export default function Settings() {
   )
     ? settings.speech.engine
     : "webSpeech";
-  const selectedFamily =
-    catalogFamilies.find((family) => family.id === familyId) ?? null;
-  const selectedQuants = selectedFamily ? sortQuants(selectedFamily.files) : [];
-  const selectedQuant = selectedFamily ? quantById(selectedFamily, quantId) : null;
-  const selectedFileDownloading =
-    modelDownload &&
-    !modelDownload.done &&
-    modelDownload.familyId === (selectedFamily?.id ?? "") &&
-    modelDownload.file === (selectedQuant?.file ?? "");
-  const activeDownload = selectedFileDownloading ? modelDownload : null;
-  const runningDownload = modelDownload && !modelDownload.done ? modelDownload : null;
-  const runnerFlags = llmRunner?.flags
-    ? Object.entries(llmRunner.flags)
-        .filter(([, enabled]) => enabled)
-        .map(([flag]) => flag)
-    : [];
-  const formatContextTokens = (value: number): string =>
-    value >= 1000 ? `${Math.round(value / 1000)}k` : String(value);
+  const downloadCatalog = useMemo(
+    () =>
+      catalogFamilies.map((family) => {
+        const familyName = family.name.includes("Qwen")
+          ? "Qwen"
+          : family.name.includes("Gemma")
+            ? "Gemma"
+            : family.name.includes("Llama")
+              ? "Llama"
+              : family.name.split(" ")[0] ?? family.name;
+        const sizeB = Number.parseFloat(family.params) || 0;
+        return {
+          id: family.id,
+          family: familyName,
+          name: family.name,
+          sizeB,
+          uncensored: Boolean(family.uncensored),
+          hfUrl: `https://huggingface.co/${family.repo}`,
+          description: family.description,
+          tags: [
+            ...(family.multilingual ? ["multilingual"] : []),
+            ...(family.vision ? ["vision"] : []),
+            ...(family.uncensored ? ["uncensored"] : []),
+          ],
+          quants: sortQuants(family.files).map((q) => ({
+            id: q.id,
+            label: q.quant,
+            gb: q.size / 1_000_000_000,
+            installed: q.installed,
+            valid: q.valid,
+            path: q.path,
+          })),
+        };
+      }),
+    [catalogFamilies],
+  );
+
+  const downloadFamilies = useMemo(
+    () => Array.from(new Set(downloadCatalog.map((model) => model.family))),
+    [downloadCatalog],
+  );
+
+  const filteredDownloadModels = useMemo(
+    () =>
+      downloadCatalog.filter(
+        (model) =>
+          model.sizeB <= downloadSizeMax &&
+          (downloadFamily === "all" || model.family === downloadFamily) &&
+          (downloadUncensoredOnly ? model.uncensored : !model.uncensored),
+      ),
+    [downloadCatalog, downloadSizeMax, downloadFamily, downloadUncensoredOnly],
+  );
+
+  const selectedDownloadModelInfo =
+    downloadCatalog.find((model) => model.id === selectedDownloadModel) ?? null;
+  const selectedDownloadQuantInfo =
+    selectedDownloadModelInfo?.quants.find((q) => q.id === selectedDownloadQuant) ?? null;
+
+  const downloadUiStatus: "idle" | "downloading" | "done" =
+    downloadBusy
+      ? "downloading"
+      : modelDownload?.done && !modelDownload.cancelled && !modelDownload.error
+        ? "done"
+        : "idle";
+  const downloadUiProgress = modelDownload ? modelDownload.percent : null;
+
+  const resetDownloadState = () => {
+    setDownloadError("");
+    setModelDownload(null);
+  };
+
+  const startRealDownload = async () => {
+    if (!selectedDownloadModelInfo || !selectedDownloadQuantInfo || downloadBusy) return;
+    setDownloadError("");
+    setDownloadBusy(true);
+    setModelDownload({
+      familyId: selectedDownloadModelInfo.id,
+      file: "",
+      label: "model",
+      loaded: 0,
+      total: Math.round(selectedDownloadQuantInfo.gb * 1_000_000_000),
+      percent: 0,
+      done: false,
+      cancelled: false,
+      error: null,
+    });
+    try {
+      const payload = await downloadRecommendedModel(
+        selectedDownloadModelInfo.id,
+        selectedDownloadQuantInfo.id,
+      );
+      const families = sortFamilies(payload.families);
+      setCatalogFamilies(families);
+      setModelDownload((prev) =>
+        prev
+          ? { ...prev, percent: 100, done: true, cancelled: false, error: null }
+          : prev,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const cancelled = /cancel/i.test(message) || /отмен/i.test(message);
+      if (cancelled) {
+        setModelDownload((prev) =>
+          prev ? { ...prev, done: true, cancelled: true, error: null } : prev,
+        );
+      } else {
+        setDownloadError(message);
+        setModelDownload((prev) =>
+          prev ? { ...prev, done: true, cancelled: false, error: message } : prev,
+        );
+      }
+      void reloadRecommended();
+    } finally {
+      setDownloadBusy(false);
+    }
+  };
+
+  const cancelRealDownload = async () => {
+    try {
+      await cancelModelDownload();
+    } catch (error) {
+      // If no download is running, just reset local UI.
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/no model download/i.test(message) && !/не выполняется/i.test(message)) {
+        setDownloadError(message);
+      }
+    } finally {
+      setDownloadBusy(false);
+    }
+  };
+
+  const finishRealDownload = async () => {
+    const families = (await reloadRecommended()) ?? catalogFamilies;
+    const family = families.find((f) => f.id === selectedDownloadModelInfo?.id);
+    const quant = family?.files.find((q) => q.id === selectedDownloadQuantInfo?.id);
+    if (quant?.path && quant.installed && quant.valid) {
+      selectAvailableModel(quant.path);
+    }
+    resetDownloadState();
+    setDownloadModalOpen(false);
+  };
+
+  const availableLocalModels = useMemo(() => {
+    const items: Array<{ path: string; label: string; source: "catalog" | "manual" }> = [];
+    const seen = new Set<string>();
+    for (const family of catalogFamilies) {
+      for (const quant of sortQuants(family.files)) {
+        if (!quant.installed || !quant.valid || !quant.path) continue;
+        const key = quant.path.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push({
+          path: quant.path,
+          label: `${family.name} · ${quant.quant}`,
+          source: "catalog",
+        });
+      }
+    }
+    const current = (settings.ggufPath ?? "").trim();
+    if (current && !seen.has(current.toLowerCase())) {
+      items.unshift({
+        path: current,
+        label: current.split(/[\\/]/).pop() || current,
+        source: "manual",
+      });
+    }
+    return items;
+  }, [catalogFamilies, settings.ggufPath]);
   const localEngine = effectiveSpeechEngine === "localParakeet";
   const visibleLanguages = localEngine
     ? SPEECH_LANGUAGES.filter((item) => isParakeetLanguage(item.value))
@@ -3835,520 +3777,578 @@ export default function Settings() {
           {section === "model" && (
             <div className="settings-stack">
               <Card className="settings-characters-general">
-                <div className="settings-card-toolbar">
-                  <span className="settings-card-heading">
-                    {t("settings.model.use.title")}
-                  </span>
-                </div>
-                <Segmented
-                  values={MODEL_MODES}
-                  value={settings.modelMode ?? "local"}
-                  labels={modelModeLabels}
-                  onChange={(modelMode) => updateSettings({ modelMode })}
-                />
-              </Card>
-
-              <Card className="settings-characters-general">
-                <div className="settings-card-toolbar">
-                  <span className="settings-card-heading">
-                    {t("settings.model.local.title")}
-                  </span>
-                </div>
-                <div className="settings-subhead">
-                  {t("settings.model.local.recommended")}
-                </div>
-                {catalogError && (
-                  <Helper tone="error">
-                    {t("settings.model.local.catalogError", { error: catalogError })}
-                  </Helper>
-                )}
-                {catalogLoading ? (
-                  <Helper>{t("settings.model.local.catalogLoading")}</Helper>
-                ) : (
-                  <>
-                    <FieldLabel>{t("settings.model.local.family")}</FieldLabel>
-                    <select
-                      value={familyId}
-                      onChange={(event) => selectCatalogFamily(event.target.value)}
-                      className="settings-select"
-                      disabled
-                      aria-disabled="true"
-                    >
-                      {!catalogFamilies.length && (
-                        <option value="">
-                          {t("settings.model.local.familyPlaceholder")}
-                        </option>
-                      )}
-                      {catalogFamilies.map((family) => (
-                        <option key={family.id} value={family.id}>
-                          {family.name} · {family.params}
-                        </option>
-                      ))}
-                    </select>
-
-                    <div className="mt-3">
-                      <FieldLabel>{t("settings.model.local.quant")}</FieldLabel>
+                <div className="settings-subview-stack">
+                  <div
+                    className={`settings-subview${!modelAdvanced ? " is-active" : ""}`}
+                    aria-hidden={modelAdvanced}
+                  >
+                    <div className="settings-card-toolbar">
+                      <span className="settings-card-heading">
+                        {t("settings.model.local.title")}
+                      </span>
                     </div>
+
+                    <div className="settings-subhead">
+                      {t("settings.model.local.available")}
+                    </div>
+                    <FieldLabel>{t("settings.model.local.availableModel")}</FieldLabel>
                     <select
-                      value={quantId}
-                      onChange={(event) => selectCatalogQuant(event.target.value)}
+                      value={settings.ggufPath ?? ""}
+                      onChange={(event) => void selectAvailableModel(event.target.value)}
                       className="settings-select"
-                      disabled
-                      aria-disabled="true"
                     >
-                      {!selectedQuants.length && (
-                        <option value="">
-                          {t("settings.model.local.quantPlaceholder")}
-                        </option>
-                      )}
-                      {selectedQuants.map((quant) => (
-                        <option key={quant.id} value={quant.id}>
-                          {quant.quant} · {formatBytes(quant.size)} ·{" "}
-                          {selectedFamily
-                            ? t(QUANT_TIER_LABELS[quantTier(selectedFamily, quant)])
-                            : ""}
+                      <option value="">{t("settings.model.local.noFile")}</option>
+                      {availableLocalModels.map((model) => (
+                        <option key={model.path} value={model.path}>
+                          {model.label}
                         </option>
                       ))}
+                      {settings.ggufPath &&
+                        !availableLocalModels.some((m) => m.path === settings.ggufPath) && (
+                          <option value={settings.ggufPath}>{fileName}</option>
+                        )}
                     </select>
-                  </>
-                )}
-
-                {selectedFamily && selectedQuant && (
-                  <>
-                    <Helper className="mt-2">
-                      {[
-                        formatBytes(selectedQuant.size),
-                        t("settings.model.local.infoRam", {
-                          ram: selectedFamily.minRamGb,
-                        }),
-                        selectedFamily.contextLength
-                          ? t("settings.model.local.infoContext", {
-                              size: formatContextTokens(selectedFamily.contextLength),
-                            })
-                          : null,
-                        selectedFamily.vision
-                          ? t("settings.model.local.infoVision")
-                          : null,
-                        selectedFamily.multilingual
-                          ? t("settings.model.local.infoMultilingual")
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </Helper>
-                    <Helper
-                      tone={
-                        activeDownload
-                          ? "muted"
-                          : selectedQuant.installed && selectedQuant.valid
-                            ? "success"
-                            : selectedQuant.installed || selectedQuant.partial
-                              ? "warning"
-                              : "muted"
-                      }
-                    >
-                      {activeDownload
-                        ? t("settings.model.local.statusDownloading", {
-                            percent: activeDownload.percent,
-                          })
-                        : selectedQuant.installed && selectedQuant.valid
-                          ? t("settings.model.local.statusDownloaded")
-                          : selectedQuant.installed
-                            ? t("settings.model.local.statusDamaged")
-                            : selectedQuant.partial
-                              ? t("settings.model.local.statusPartial")
-                              : t("settings.model.local.statusMissing")}
-                    </Helper>
-                    {runningDownload && (
-                      <Helper className="mt-1">
-                        {runningDownload.file} ·{" "}
-                        {t("settings.model.local.statusDownloading", {
-                          percent: runningDownload.percent,
-                        })}
+                    {settings.ggufPath ? (
+                      <Helper tone={ggufExists ? "success" : ggufExists === false ? "error" : "muted"} className="mt-2">
+                        {ggufExists
+                          ? t("settings.model.local.fileFound")
+                          : ggufExists === false
+                            ? t("settings.model.local.fileMissing")
+                            : t("settings.model.local.customPath")}
                       </Helper>
+                    ) : (
+                      <Helper className="mt-2">{t("settings.model.local.noFile")}</Helper>
                     )}
-                    {runningDownload && (
-                      <div className="settings-progress">
-                        <div
-                          className="settings-progress-fill"
-                          style={{ width: `${runningDownload.percent}%` }}
-                        />
-                      </div>
-                    )}
-                    <Helper tone="warning" className="mt-2">
-                      Model downloads are temporarily disabled in this alpha build.
-                    </Helper>
-                    <div className="settings-actions mt-3">
-                      <Button variant="primary" disabled aria-disabled="true">
+
+                    <div className="settings-divider" />
+
+                    <div className="settings-subhead">
+                      {t("settings.model.local.addModel")}
+                    </div>
+                    <div className="settings-actions">
+                      <Button
+                        variant="primary"
+                        onClick={() => {
+                          resetDownloadState();
+                          setDownloadModalOpen(true);
+                          void reloadRecommended();
+                        }}
+                      >
                         {t("settings.model.local.download")}
                       </Button>
-                      <Button variant="primary" disabled aria-disabled="true">
-                        {t("settings.model.local.use")}
-                      </Button>
-                      <Button disabled aria-disabled="true">
-                        {t("settings.model.local.delete")}
+                      <Button onClick={() => void pickGguf()}>
+                        {t("settings.model.local.addFile")}
                       </Button>
                     </div>
-                  </>
-                )}
+                    <Helper className="mt-2">{t("settings.model.local.addModelHint")}</Helper>
 
-                <div className="settings-divider" />
+                    <div className="settings-divider" />
 
-                <div className="settings-subhead">
-                  {t("settings.model.local.custom")}
-                </div>
-                <FieldLabel>{t("settings.model.local.gguf")}</FieldLabel>
-                <div className="settings-field-row">
-                  <input
-                    readOnly
-                    value={fileName}
-                    placeholder={t("settings.model.local.noFile")}
-                    className="settings-input"
-                  />
-                  <Button onClick={() => void pickGguf()}>{t("common.choose")}</Button>
-                </div>
-                {settings.ggufPath && (
-                  <Helper tone={ggufExists ? "success" : "error"}>
-                    {ggufExists
-                      ? t("settings.model.local.fileFound")
-                      : t("settings.model.local.fileMissing")}
-                  </Helper>
-                )}
-                {ggufInfo && (
-                  <div className="settings-chips mt-2">
-                    <span className="settings-chip is-muted">
-                      {t("settings.model.local.chipArchitecture", {
-                        value: ggufInfo.architecture || "?",
-                      })}
-                    </span>
-                    {ggufInfo.quant && (
-                      <span className="settings-chip is-info">
-                        {t("settings.model.local.chipQuant", {
-                          value: ggufInfo.quant,
-                        })}
-                      </span>
-                    )}
-                    {ggufInfo.contextLength && (
-                      <span className="settings-chip">
-                        {t("settings.model.local.chipContext", {
-                          value: formatContextTokens(ggufInfo.contextLength),
-                        })}
-                      </span>
-                    )}
-                    {ggufInfo.hasVisionEncoder && (
-                      <span className="settings-chip is-success">
-                        {t("settings.model.local.chipVision")}
-                      </span>
-                    )}
-                    {(ggufInfo.splitCount ?? 0) > 1 && (
-                      <span className="settings-chip is-warning">
-                        {t("settings.model.local.chipSplit", {
-                          index: (ggufInfo.splitIndex ?? 0) + 1,
-                          count: ggufInfo.splitCount ?? 0,
-                        })}
-                      </span>
-                    )}
-                  </div>
-                )}
-                {autoMmproj && autoMmproj !== settings.mmprojPath && (
-                  <>
-                    <Helper className="mt-2">
-                      {t("settings.model.local.mmprojFound", {
-                        file: autoMmproj.split(/[\\/]/).pop() ?? autoMmproj,
-                      })}
-                    </Helper>
-                    <div className="settings-actions mt-1">
-                      <Button
-                        onClick={() =>
-                          updateSettings({
-                            mmprojPath: autoMmproj,
-                            localVision: true,
-                          })
-                        }
-                      >
-                        {t("settings.model.local.mmprojUse")}
-                      </Button>
-                    </div>
-                  </>
-                )}
-
-                <div className="settings-divider" />
-
-                <div className="settings-subhead">
-                  {t("settings.model.local.runner")}
-                </div>
-                <Helper
-                  tone={
-                    llmRunner?.supported
-                      ? "success"
-                      : llmRunner?.exists
-                        ? "error"
-                        : "muted"
-                  }
-                >
-                  {!llmRunner
-                    ? t("settings.model.local.catalogLoading")
-                    : !llmRunner.exists
-                      ? t("settings.model.local.runnerMissingStatus")
-                      : llmRunner.supported
-                        ? t("settings.model.local.runnerReady")
-                        : t("settings.model.local.runnerUnsupported")}
-                </Helper>
-                {llmRunner?.exists && (
-                  <Helper>
-                    {llmRunner.version}
-                    {llmRunner.build
-                      ? ` · ${t("settings.model.local.runnerBuild", {
-                          build: llmRunner.build,
-                        })}`
-                      : ""}
-                  </Helper>
-                )}
-                {llmRunner?.exists && (
-                  <Helper>
-                    {t("settings.model.local.runnerFlags", {
-                      flags: runnerFlags.length
-                        ? runnerFlags.join(", ")
-                        : t("settings.model.local.runnerFlagsNone"),
-                    })}
-                  </Helper>
-                )}
-                {platformIsWindows && (
-                  <div className="mt-3">
-                    <FieldLabel>{t("settings.model.local.runnerFlavor")}</FieldLabel>
-                    <Segmented
-                      values={RUNNER_FLAVORS}
-                      value={settings.runnerFlavor ?? "cpu"}
-                      labels={Object.fromEntries(
-                        RUNNER_FLAVORS.map((value) => [
-                          value,
-                          t(RUNNER_FLAVOR_LABELS[value]),
-                        ]),
-                      ) as Record<RunnerFlavor, string>}
-                      onChange={(runnerFlavor) => updateSettings({ runnerFlavor })}
-                    />
-                  </div>
-                )}
-                <div className="mt-3">
-                  <FieldLabel>{t("settings.model.local.runnerPath")}</FieldLabel>
-                </div>
-                <div className="settings-field-row">
-                  <input
-                    readOnly
-                    value={settings.runnerPath}
-                    title={settings.runnerPath}
-                    placeholder={t("settings.model.local.runnerPlaceholder")}
-                    className="settings-input"
-                  />
-                  <Button onClick={() => void pickRunner()}>{t("common.choose")}</Button>
-                </div>
-                {settings.runnerPath && (
-                  <Helper tone={runnerExists ? "success" : "error"}>
-                    {runnerExists
-                      ? t("settings.model.local.runnerFound")
-                      : t("settings.model.local.runnerMissing")}
-                  </Helper>
-                )}
-                <div className="settings-actions mt-3">
-                  <Button
-                    variant="primary"
-                    disabled={runnerBusy}
-                    onClick={() => void installLlmRunner()}
-                  >
-                    {runnerBusy
-                      ? t("settings.model.local.runnerDownloading")
-                      : llmRunner?.exists
-                        ? t("settings.model.local.runnerReinstall")
-                        : t("settings.model.local.runnerInstall")}
-                  </Button>
-                </div>
-
-                <div className="settings-divider" />
-
-                <div className="settings-subhead">
-                  {t("settings.model.local.advanced")}
-                </div>
-                <FieldLabel>{t("settings.model.local.contextMode")}</FieldLabel>
-                <Segmented
-                  values={CONTEXT_MODES}
-                  value={settings.contextMode ?? "auto"}
-                  labels={Object.fromEntries(
-                    CONTEXT_MODES.map((value) => [
-                      value,
-                      t(CONTEXT_MODE_LABELS[value]),
-                    ]),
-                  ) as Record<ContextMode, string>}
-                  onChange={(contextMode) => updateSettings({ contextMode })}
-                />
-                {(settings.contextMode ?? "auto") === "auto" ? (
-                  <Helper className="mt-1">
-                    {t("settings.model.local.contextAutoHint")}
-                  </Helper>
-                ) : (
-                  <select
-                    value={settings.contextSize}
-                    onChange={(event) =>
-                      updateSettings({ contextSize: Number(event.target.value) })
-                    }
-                    className="settings-select mt-1"
-                  >
-                    {CONTEXT_SIZES.map((size) => (
-                      <option key={size} value={size}>
-                        {t(
-                          size === 1
-                            ? "settings.model.local.contextOptionOne"
-                            : "settings.model.local.contextOption",
-                          { size: size.toLocaleString(locale) },
-                        )}
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                <div className="mt-3">
-                  <FieldLabel>{t("settings.model.local.gpuLayers")}</FieldLabel>
-                  <input
-                    type="number"
-                    min={-1}
-                    max={999}
-                    value={settings.gpuLayers}
-                    onChange={(event) =>
-                      updateSettings({
-                        gpuLayers: clamp(Number(event.target.value) || 0, -1, 999),
-                      })
-                    }
-                    className="settings-input"
-                  />
-                </div>
-
-                <div className="mt-3">
-                  <FieldLabel>{t("settings.model.local.threads")}</FieldLabel>
-                  <input
-                    type="number"
-                    min={0}
-                    max={256}
-                    value={settings.threads}
-                    onChange={(event) =>
-                      updateSettings({
-                        threads: clamp(Number(event.target.value) || 0, 0, 256),
-                      })
-                    }
-                    className="settings-input"
-                  />
-                </div>
-
-                <div className="mt-3">
-                  <FieldLabel>{t("settings.model.local.chatTemplate")}</FieldLabel>
-                  <input
-                    value={settings.chatTemplate}
-                    placeholder={t("settings.model.local.chatTemplatePlaceholder")}
-                    onChange={(event) =>
-                      updateSettings({ chatTemplate: event.target.value })
-                    }
-                    className="settings-input"
-                  />
-                </div>
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.model.local.kvCache")}</FieldLabel>
-                <Segmented
-                  values={KV_CACHES}
-                  value={settings.kvCache}
-                  onChange={(kvCache) => updateSettings({ kvCache })}
-                />
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.model.local.reasoning")}</FieldLabel>
-                <Segmented
-                  values={REASONINGS}
-                  value={settings.reasoning}
-                  onChange={(reasoning) => updateSettings({ reasoning })}
-                />
-
-                <div className="settings-divider" />
-
-                <FieldLabel>{t("settings.model.local.port")}</FieldLabel>
-                <input
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={settings.port}
-                  onChange={(event) => {
-                    const port = clamp(Number(event.target.value) || 8081, 1, 65535);
-                    if (port === settings.tts.port || port === settings.speech.sttPort) {
-                      setModelNotice(t("settings.model.local.portConflict"));
-                      return;
-                    }
-                    updateSettings({ port });
-                  }}
-                  className="settings-input"
-                />
-
-                <div className="settings-divider" />
-
-                <ToggleRow
-                  label={t("settings.model.local.vision")}
-                  description={t("settings.model.local.visionDescription")}
-                  checked={settings.localVision ?? false}
-                  onChange={(value) => void updateSettings({ localVision: value })}
-                />
-                {settings.localVision && (
-                  <div className="mt-3">
-                    <FieldLabel>{t("settings.model.local.mmproj")}</FieldLabel>
-                    <div className="settings-field-row">
-                      <input
-                        readOnly
-                        value={settings.mmprojPath ?? ""}
-                        title={settings.mmprojPath ?? ""}
-                        placeholder={t("settings.model.local.mmprojPlaceholder")}
-                        className="settings-input"
-                      />
-                      <Button onClick={() => void pickMmproj()}>{t("common.choose")}</Button>
-                    </div>
-                    <Helper className="mt-1">
-                      {t("settings.model.local.mmprojHelper")}
-                    </Helper>
-                  </div>
-                )}
-
-                <div className="settings-actions mt-4">
-                  <Button
-                    variant="primary"
-                    disabled={
-                      loading ||
-                      !settings.ggufPath ||
-                      !(runnerExists || llmRunner?.supported)
-                    }
-                    onClick={() => void loadModel()}
-                  >
-                    {status.status === "loaded"
-                      ? t("settings.model.local.reload")
-                      : t("settings.model.local.load")}
-                  </Button>
-                  {status.status !== "idle" && (
-                    <Button disabled={loading} onClick={() => void unloadModel()}>
-                      {t("common.stop")}
+                    <Button onClick={() => setModelAdvanced(true)}>
+                      {t("settings.model.local.advanced")}
                     </Button>
-                  )}
-                </div>
-                {(status.message || status.status !== "idle") && (
-                  <Notice
-                    tone={
-                      status.status === "error"
-                        ? "error"
-                        : status.status === "loaded"
-                          ? "success"
-                          : "neutral"
-                    }
+                  </div>
+
+                  <div
+                    className={`settings-subview${modelAdvanced ? " is-active" : ""}`}
+                    aria-hidden={!modelAdvanced}
                   >
-                    {status.status === "idle"
-                      ? t("settings.model.local.notLoaded")
-                      : status.message}
-                  </Notice>
-                )}
+                    <div className="settings-card-toolbar">
+                      <span className="settings-card-heading">
+                        {t("settings.model.local.advanced")}
+                      </span>
+                      <Button variant="ghost" onClick={() => setModelAdvanced(false)}>
+                        {t("common.back")}
+                      </Button>
+                    </div>
+
+                    <FieldLabel>{t("settings.model.local.availableModel")}</FieldLabel>
+                    <select
+                      value={settings.ggufPath ?? ""}
+                      onChange={(event) => selectAvailableModel(event.target.value)}
+                      className="settings-select"
+                    >
+                      <option value="">{t("settings.model.local.noFile")}</option>
+                      {availableLocalModels.map((model) => (
+                        <option key={model.path} value={model.path}>
+                          {model.label}
+                        </option>
+                      ))}
+                      {settings.ggufPath &&
+                        !availableLocalModels.some((m) => m.path === settings.ggufPath) && (
+                          <option value={settings.ggufPath}>{fileName}</option>
+                        )}
+                    </select>
+                    <Helper className="mt-2">{t("settings.model.local.sampling.hint")}</Helper>
+
+                    <div className="settings-divider" />
+
+                    <FieldLabel>{t("settings.model.local.port")}</FieldLabel>
+                    <input
+                      type="number"
+                      min={1024}
+                      max={65535}
+                      value={settings.port}
+                      onChange={(event) => {
+                        const port = clamp(Number(event.target.value) || 8081, 1024, 65535);
+                        if (port === settings.speech.sttPort || port === settings.tts.port) {
+                          setModelNotice(t("settings.model.local.portConflict"));
+                          return;
+                        }
+                        setModelNotice("");
+                        void updateSettings({ port });
+                      }}
+                      className="settings-input is-narrow"
+                    />
+                    {settings.port === settings.speech.sttPort || settings.port === settings.tts.port ? (
+                      <Helper tone="error" className="mt-2">
+                        {t("settings.model.local.portConflict")}
+                      </Helper>
+                    ) : null}
+
+                    <div className="settings-divider" />
+
+                    <FieldLabel>{t("settings.model.local.reasoning")}</FieldLabel>
+                    <Segmented<Reasoning>
+                      values={["off", "low", "medium", "high", "xhigh"]}
+                      value={settings.reasoning ?? "off"}
+                      onChange={(value) => void updateSettings({ reasoning: value })}
+                      labels={{
+                        off: t("settings.model.local.reasoning.off"),
+                        low: t("settings.model.local.reasoning.low"),
+                        medium: t("settings.model.local.reasoning.medium"),
+                        high: t("settings.model.local.reasoning.high"),
+                        xhigh: t("settings.model.local.reasoning.xhigh"),
+                      }}
+                    />
+
+                    <div className="settings-divider" />
+
+                    <div className="settings-card-toolbar">
+                      <span className="settings-subhead">
+                        {t("settings.model.local.sampling.title")}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        disabled={!settings.ggufPath.trim()}
+                        onClick={() => {
+                          const path = settings.ggufPath.trim();
+                          if (!path) return;
+                          const defaults = resolveSamplingDefaultsForPath(path);
+                          void updateSettings({
+                            localModelSamplingByPath: {
+                              ...(settings.localModelSamplingByPath ?? {}),
+                              [path]: defaults,
+                            },
+                          });
+                        }}
+                      >
+                        {t("settings.model.local.sampling.reset")}
+                      </Button>
+                    </div>
+                    <Helper className="mt-2">{t("settings.model.local.sampling.hint")}</Helper>
+                    {!settings.ggufPath.trim() ? (
+                      <Helper className="mt-2">{t("settings.model.local.sampling.noModel")}</Helper>
+                    ) : null}
+                    {(() => {
+                      const modelPath = settings.ggufPath.trim();
+                      const samplingEnabled = Boolean(modelPath);
+                      const sampling = samplingEnabled
+                        ? normalizeLocalLlmSamplingSettings(
+                            (settings.localModelSamplingByPath ?? {})[modelPath] ??
+                              resolveSamplingDefaultsForPath(modelPath),
+                          )
+                        : { ...DEFAULT_LOCAL_LLM_SAMPLING };
+                      const setSampling = (patch: Partial<LocalLlmSamplingSettings>) => {
+                        if (!modelPath) return;
+                        const next = normalizeLocalLlmSamplingSettings({ ...sampling, ...patch });
+                        void updateSettings({
+                          localModelSamplingByPath: {
+                            ...(settings.localModelSamplingByPath ?? {}),
+                            [modelPath]: next,
+                          },
+                        });
+                      };
+                      return (
+                        <div className="settings-sampling-grid mt-3">
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.temperature")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={0}
+                              max={2}
+                              step={0.05}
+                              value={sampling.temperature}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ temperature: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.topP")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              value={sampling.topP}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ topP: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.topK")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={0}
+                              max={256}
+                              step={1}
+                              value={sampling.topK}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ topK: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.minP")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={0}
+                              max={1}
+                              step={0.01}
+                              value={sampling.minP}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ minP: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.repeatPenalty")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={0}
+                              max={2}
+                              step={0.05}
+                              value={sampling.repeatPenalty}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ repeatPenalty: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.repeatLastN")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={0}
+                              max={4096}
+                              step={1}
+                              value={sampling.repeatLastN}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ repeatLastN: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.presencePenalty")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={-2}
+                              max={2}
+                              step={0.05}
+                              value={sampling.presencePenalty}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ presencePenalty: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.frequencyPenalty")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={-2}
+                              max={2}
+                              step={0.05}
+                              value={sampling.frequencyPenalty}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ frequencyPenalty: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.maxTokens")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={0}
+                              max={32768}
+                              step={1}
+                              value={sampling.maxTokens}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ maxTokens: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+
+                          <div className="settings-field-stack">
+                            <FieldLabel>{t("settings.model.local.sampling.seed")}</FieldLabel>
+                            <input
+                              type="number"
+                              min={-1}
+                              max={2147483647}
+                              step={1}
+                              value={sampling.seed}
+                              disabled={!samplingEnabled}
+                              onChange={(e) => setSampling({ seed: Number(e.target.value) })}
+                              className="settings-input"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
               </Card>
+
+              {downloadModalOpen && (
+                <div
+                  className="settings-modal-backdrop settings-model-download-backdrop"
+                  role="presentation"
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget && !downloadBusy) setDownloadModalOpen(false);
+                  }}
+                >
+                  <div className="settings-model-download-layout">
+                    <div
+                      className="settings-modal settings-model-download-modal"
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label={t("settings.model.local.downloadTitle")}
+                    >
+                      <div className="settings-modal-head">
+                        <span className="settings-modal-title">
+                          {t("settings.model.local.downloadTitle")}
+                        </span>
+                        <Button variant="ghost" disabled={downloadBusy} onClick={() => setDownloadModalOpen(false)}>
+                          {t("common.close")}
+                        </Button>
+                      </div>
+
+                      <div className="settings-model-download-list" role="listbox" aria-label={t("settings.model.local.available")}>
+                      {filteredDownloadModels.length === 0 ? (
+                        <Helper>{t("settings.model.local.noModelsMatch")}</Helper>
+                      ) : (
+                        filteredDownloadModels.map((model) => {
+                          const selected = selectedDownloadModel === model.id;
+                          const locked = downloadUiStatus === "downloading";
+                          const hasInstalled = model.quants.some((q) => q.installed && q.valid);
+                          return (
+                            <button
+                              key={model.id}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              aria-disabled={locked}
+                              className={`settings-model-download-item${selected ? " is-selected" : ""}${locked ? " is-disabled" : ""}`}
+                              onClick={() => {
+                                if (locked) return;
+                                setSelectedDownloadModel(model.id);
+                                const defaultQuant =
+                                  model.quants.find((q) => q.id === "q4_k_m") ?? model.quants[0] ?? null;
+                                setSelectedDownloadQuant(defaultQuant?.id ?? null);
+                                resetDownloadState();
+                              }}
+                            >
+                              <span className="settings-model-download-item-name">{model.name}</span>
+                              <span className="settings-model-download-item-meta">
+                                {model.family} · {model.sizeB}B{hasInstalled ? " · ✓" : ""}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <div className="settings-model-download-section">
+                      <div className="settings-model-download-quants" role="radiogroup" aria-label={t("settings.model.local.quantization")}>
+                        {(selectedDownloadModelInfo?.quants ?? [
+                          { id: "placeholder-q4", label: "Q4_K_M", gb: 0, installed: false, valid: false, path: "" },
+                          { id: "placeholder-q5", label: "Q5_K_M", gb: 0, installed: false, valid: false, path: "" },
+                          { id: "placeholder-q8", label: "Q8_0", gb: 0, installed: false, valid: false, path: "" },
+                        ]).map((quant) => {
+                          const checked = selectedDownloadQuant === quant.id;
+                          const disabled = !selectedDownloadModelInfo || downloadUiStatus === "downloading";
+                          const isInstalled = "installed" in quant && quant.installed && "valid" in quant && quant.valid;
+                          return (
+                            <label
+                              key={quant.id}
+                              className={`settings-model-download-quant${checked ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}
+                              aria-disabled={disabled}
+                              title={isInstalled ? t("settings.model.local.fileFound") : undefined}
+                            >
+                              <input
+                                type="radio"
+                                name="download-quant"
+                                className="settings-model-download-radio"
+                                checked={checked}
+                                disabled={disabled}
+                                onChange={() => {
+                                  if (disabled) return;
+                                  setSelectedDownloadQuant(quant.id);
+                                  resetDownloadState();
+                                }}
+                              />
+                              <span className="settings-model-download-quant-label">
+                                {quant.label}{isInstalled ? " ✓" : ""}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {downloadError ? <Helper tone="error">{downloadError}</Helper> : null}
+
+                    <div className="settings-model-download-footer">
+                      <div className="settings-model-download-summary">
+                        <span className="settings-model-download-summary-label">
+                          {t("settings.model.local.totalSize")}
+                        </span>
+                        {downloadUiStatus !== "idle" ? (
+                          <div className="settings-model-download-progress-wrap">
+                            <div className="settings-progress settings-model-download-progress">
+                              <div
+                                className="settings-progress-fill"
+                                style={{ width: `${downloadUiProgress ?? 0}%` }}
+                              />
+                            </div>
+                            <span className="settings-model-download-progress-text">
+                              {downloadUiProgress ?? 0}%
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="settings-model-download-summary-value">
+                            {selectedDownloadQuantInfo ? `${selectedDownloadQuantInfo.gb.toFixed(2)} GB` : "—"}
+                          </span>
+                        )}
+                      </div>
+                      <Button
+                        variant={downloadUiStatus === "downloading" ? "secondary" : "primary"}
+                        disabled={downloadUiStatus === "idle" && (!selectedDownloadModelInfo || !selectedDownloadQuantInfo)}
+                        onClick={() => {
+                          if (downloadUiStatus === "downloading") {
+                            void cancelRealDownload();
+                            return;
+                          }
+                          if (downloadUiStatus === "done") {
+                            void finishRealDownload();
+                            return;
+                          }
+                          void startRealDownload();
+                        }}
+                      >
+                        {downloadUiStatus === "downloading"
+                          ? t("common.cancel")
+                          : downloadUiStatus === "done"
+                            ? t("common.done")
+                            : t("settings.model.local.download")}
+                      </Button>
+                    </div>
+                    </div>
+
+                    <div className="settings-model-download-side">
+                      <aside className="settings-modal settings-model-download-filters-panel" aria-label={t("settings.model.local.filters")}>
+                        <div className="settings-model-download-filters-head">
+                          <span className="settings-subhead settings-model-download-filter-label">
+                            {t("settings.model.local.filters")}
+                          </span>
+                        </div>
+
+                        <div className="settings-model-download-filter-block">
+                          <div className="settings-model-download-filter-row">
+                            <span className="settings-label settings-model-download-size-caption">
+                              {t("settings.model.local.maxSize")}
+                            </span>
+                            <span className="settings-model-download-size-value">≤ {downloadSizeMax}B</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={4}
+                            max={30}
+                            step={1}
+                            value={downloadSizeMax}
+                            onChange={(e) => {
+                              setDownloadSizeMax(Number(e.target.value));
+                            }}
+                            className="settings-range settings-model-download-range"
+                            aria-label={t("settings.model.local.maxSize")}
+                          />
+                        </div>
+
+                        <div className="settings-model-download-filter-block">
+                          <label className="settings-label settings-model-download-size-caption" htmlFor="download-family-select">
+                            {t("settings.model.local.family")}
+                          </label>
+                          <select
+                            id="download-family-select"
+                            className="settings-select"
+                            value={downloadFamily}
+                            onChange={(e) => setDownloadFamily(e.target.value)}
+                          >
+                            <option value="all">{t("settings.model.local.allFamilies")}</option>
+                            {downloadFamilies.map((family) => (
+                              <option key={family} value={family}>
+                                {family}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <label className="settings-model-download-checkbox">
+                          <input
+                            type="checkbox"
+                            className="settings-model-download-checkbox-input"
+                            checked={downloadUncensoredOnly}
+                            onChange={(e) => {
+                              setDownloadUncensoredOnly(e.target.checked);
+                              setSelectedDownloadModel(null);
+                              setSelectedDownloadQuant(null);
+                              resetDownloadState();
+                            }}
+                          />
+                          <span className="settings-model-download-checkbox-label">
+                            {t("settings.model.local.uncensoredOnly")}
+                          </span>
+                        </label>
+
+                        <Helper className="settings-model-download-note">
+                          {selectedDownloadModelInfo?.description ?? t("settings.model.local.downloadHint")}
+                        </Helper>
+                      </aside>
+
+                      <Button
+                        className="settings-model-download-model-page"
+                        variant="secondary"
+                        disabled={!selectedDownloadModelInfo}
+                        onClick={() => {
+                          const url = selectedDownloadModelInfo?.hfUrl;
+                          if (!url) return;
+                          window.open(url, "_blank", "noopener,noreferrer");
+                        }}
+                      >
+                        {t("settings.model.local.modelPage")}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -4505,7 +4505,6 @@ export default function Settings() {
                   </Button>
                 </div>
 
-                {modelNotice && <Notice>{modelNotice}</Notice>}
                 {previewProgress && (
                   <Helper>
                     {t("settings.vrm.preparing", {
@@ -4514,6 +4513,7 @@ export default function Settings() {
                     })}
                   </Helper>
                 )}
+                {modelNotice && <Notice>{modelNotice}</Notice>}
 
                 <div
                   className="settings-background-grid settings-model-picker"

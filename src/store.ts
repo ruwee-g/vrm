@@ -18,10 +18,36 @@ export type {
 export { MODEL_DOWNLOAD_PROGRESS_EVENT } from "./modelCatalog";
 
 export type KvCache = "f16" | "q8_0";
-export type Reasoning = "off" | "low" | "medium" | "high";
+export type Reasoning = "off" | "low" | "medium" | "high" | "xhigh";
 export type ModelMode = "local" | "api";
 export type ContextMode = "auto" | "manual";
 export type RunnerFlavor = "cpu" | "cuda";
+
+export type LocalLlmSamplingSettings = {
+  temperature: number;
+  topP: number;
+  topK: number;
+  minP: number;
+  repeatPenalty: number;
+  repeatLastN: number;
+  presencePenalty: number;
+  frequencyPenalty: number;
+  maxTokens: number;
+  seed: number;
+};
+
+export const DEFAULT_LOCAL_LLM_SAMPLING: LocalLlmSamplingSettings = {
+  temperature: 0.7,
+  topP: 0.9,
+  topK: 40,
+  minP: 0.05,
+  repeatPenalty: 1.1,
+  repeatLastN: 64,
+  presencePenalty: 0,
+  frequencyPenalty: 0,
+  maxTokens: 0,
+  seed: -1,
+};
 
 export type ApiSettings = {
   baseUrl: string;
@@ -224,6 +250,7 @@ export type AppSettings = {
   memory: MemorySettings;
   modelMode: ModelMode;
   api: ApiSettings;
+  localModelSamplingByPath?: Record<string, LocalLlmSamplingSettings>;
 };
 
 export type ModelStatus = {
@@ -458,7 +485,50 @@ export const DEFAULT_SETTINGS: AppSettings = {
   memory: DEFAULT_MEMORY_SETTINGS,
   modelMode: "local",
   api: DEFAULT_API_SETTINGS,
+  localModelSamplingByPath: {},
 };
+
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, value));
+
+export function normalizeLocalLlmSamplingSettings(
+  value: unknown,
+): LocalLlmSamplingSettings {
+  const raw = (value ?? {}) as Partial<Record<keyof LocalLlmSamplingSettings, unknown>>;
+  const num = (key: keyof LocalLlmSamplingSettings, fallback: number) => {
+    const v = raw[key];
+    return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+  };
+  return {
+    temperature: clamp(num("temperature", DEFAULT_LOCAL_LLM_SAMPLING.temperature), 0, 2),
+    topP: clamp(num("topP", DEFAULT_LOCAL_LLM_SAMPLING.topP), 0, 1),
+    topK: Math.round(clamp(num("topK", DEFAULT_LOCAL_LLM_SAMPLING.topK), 0, 256)),
+    minP: clamp(num("minP", DEFAULT_LOCAL_LLM_SAMPLING.minP), 0, 1),
+    repeatPenalty: clamp(
+      num("repeatPenalty", DEFAULT_LOCAL_LLM_SAMPLING.repeatPenalty),
+      0,
+      2,
+    ),
+    repeatLastN: Math.round(clamp(num("repeatLastN", DEFAULT_LOCAL_LLM_SAMPLING.repeatLastN), 0, 4096)),
+    presencePenalty: clamp(num("presencePenalty", DEFAULT_LOCAL_LLM_SAMPLING.presencePenalty), -2, 2),
+    frequencyPenalty: clamp(num("frequencyPenalty", DEFAULT_LOCAL_LLM_SAMPLING.frequencyPenalty), -2, 2),
+    maxTokens: Math.round(clamp(num("maxTokens", DEFAULT_LOCAL_LLM_SAMPLING.maxTokens), 0, 32768)),
+    seed: Math.round(clamp(num("seed", DEFAULT_LOCAL_LLM_SAMPLING.seed), -1, 2147483647)),
+  };
+}
+
+export function normalizeLocalModelSamplingByPath(
+  value: unknown,
+): Record<string, LocalLlmSamplingSettings> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, LocalLlmSamplingSettings> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const path = key.trim();
+    if (!path) continue;
+    out[path] = normalizeLocalLlmSamplingSettings(entry);
+  }
+  return out;
+}
 
 export async function readSettings(): Promise<AppSettings> {
   const settings = await invoke<AppSettings>("read_settings");
@@ -467,6 +537,9 @@ export async function readSettings(): Promise<AppSettings> {
     ...settings,
     sceneId: normalizeSceneId(settings.sceneId),
     sceneTimeOfDay: normalizeTimeOfDay(settings.sceneTimeOfDay),
+    localModelSamplingByPath: normalizeLocalModelSamplingByPath(
+      (settings as AppSettings).localModelSamplingByPath,
+    ),
     // Public alpha build: keep music-dance features disabled.
     manualMusic: false,
     systemAudioDance: false,

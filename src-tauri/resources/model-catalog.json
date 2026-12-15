@@ -3,29 +3,840 @@
   "runnerBuild": 12774,
   "families": [
     {
-      "id": "gemma-3-4b-qat",
-      "name": "Gemma 3 4B QAT",
+      "id": "qwen3-4b",
+      "name": "Qwen 3 4B",
       "params": "4B",
-      "repo": "ggml-org/gemma-3-4b-it-qat-GGUF",
-      "revision": "bbcac0d065076c47042838c0675c602411b0dd4c",
-      "description": "Compact multilingual model with vision.",
+      "repo": "Qwen/Qwen3-4B-GGUF",
+      "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+      "description": "Compact latest-gen Qwen model for everyday local chat.",
+      "minRamGb": 8,
+      "vision": false,
+      "multilingual": true,
+      "contextLength": 32768,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Qwen3-4B-Q4_K_M.gguf",
+          "size": 2497280256,
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Qwen3-4B-Q5_K_M.gguf",
+          "size": 2889513184,
+          "sha256": "aca596860e8cb40af6539e3f2ea40df305f42515deac56d49c08d39a02e6533f"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Qwen3-4B-Q8_0.gguf",
+          "size": 4280404704,
+          "sha256": "8c2f07f26af9747e41988551106f149b03eb9b5cb6df636027b6bf6278473300"
+        }
+      ],
+      "mmproj": null,
+      "uncensored": false,
+      "recommendedSampling": {
+        "temperature": 0.7,
+        "topP": 0.8,
+        "topK": 20,
+        "minP": 0.0,
+        "repeatPenalty": 1.0,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "gemma-3-4b-it",
+      "name": "Gemma 3 4B IT",
+      "params": "4B",
+      "repo": "bartowski/google_gemma-3-4b-it-GGUF",
+      "revision": "71506238f970075ca85125cd749c28b1b0eee84e",
+      "description": "Google Gemma 3 instruction model, compact and capable.",
       "minRamGb": 8,
       "vision": true,
       "multilingual": true,
       "contextLength": 131072,
       "files": [
         {
-          "id": "q4_0",
-          "quant": "Q4_0",
-          "file": "gemma-3-4b-it-qat-Q4_0.gguf",
-          "size": 2526080992,
-          "sha256": "ee91c3e7a4ab95d8c95672f9fcb58bf236b257e9f217966bcf53a5a6df4ab49a"
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "google_gemma-3-4b-it-Q4_K_M.gguf",
+          "size": 2489758112,
+          "sha256": "4996030242583a40aa151ff93f49ed787ac8c25e4120c3ae4588b2e2a7d1ae94"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "google_gemma-3-4b-it-Q5_K_M.gguf",
+          "size": 2829562272,
+          "sha256": "7b2da98f1f31f3467ca8812122809ff6da3fa3f33bd181b350b9a21996db6cef"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "google_gemma-3-4b-it-Q8_0.gguf",
+          "size": 4130226592,
+          "sha256": "0bce184b82f70ef6f1fb12c8d4984844baaa0bad0f4aae7150e443f803c4f509"
         }
       ],
       "mmproj": {
-        "file": "mmproj-model-f16-4B.gguf",
-        "size": 851251744,
-        "sha256": "c5271cab492e27cd123f808e9115a677b2ecfdb21c8152c1ad45cc455f3b592b"
+        "file": "mmproj-google_gemma-3-4b-it-f16.gguf",
+        "size": 851251104,
+        "sha256": "8c0fb064b019a6972856aaae2c7e4792858af3ca4561be2dbf649123ba6c40cb"
+      },
+      "uncensored": false,
+      "recommendedSampling": {
+        "temperature": 1.0,
+        "topP": 0.95,
+        "topK": 64,
+        "minP": 0.0,
+        "repeatPenalty": 1.0,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "qwen2.5-7b-instruct",
+      "name": "Qwen 2.5 7B Instruct",
+      "params": "7B",
+      "repo": "bartowski/Qwen2.5-7B-Instruct-GGUF",
+      "revision": "8911e8a47f92bac19d6f5c64a2e2095bd2f7d031",
+      "description": "Strong general-purpose Qwen model for 16 GB RAM machines.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "contextLength": 32768,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+          "size": 4683074240,
+          "sha256": "65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Qwen2.5-7B-Instruct-Q5_K_M.gguf",
+          "size": 5444831936,
+          "sha256": "2e998d7e181c8756c5ffc55231b9ee1cdc9d3acec4245d6e27d32bd8e738c474"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Qwen2.5-7B-Instruct-Q8_0.gguf",
+          "size": 8098525888,
+          "sha256": "9c6a6e61664446321d9c0dd7ee28a0d03914277609e21bc0e1fce4abe780ce1b"
+        }
+      ],
+      "mmproj": null,
+      "uncensored": false,
+      "recommendedSampling": {
+        "temperature": 0.7,
+        "topP": 0.8,
+        "topK": 20,
+        "minP": 0.0,
+        "repeatPenalty": 1.05,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "llama-3.1-8b-instruct",
+      "name": "Llama 3.1 8B Instruct",
+      "params": "8B",
+      "repo": "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF",
+      "revision": "bf5b95e96dac0462e2a09145ec66cae9a3f12067",
+      "description": "Classic Meta Llama 3.1 8B Instruct, a reliable local baseline.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "contextLength": 131072,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+          "size": 4920739232,
+          "sha256": "7b064f5842bf9532c91456deda288a1b672397a54fa729aa665952863033557c"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Meta-Llama-3.1-8B-Instruct-Q5_K_M.gguf",
+          "size": 5732992416,
+          "sha256": "14e10feba0c82a55da198dcd69d137206ad22d116a809926d27fa5f2398c69c7"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Meta-Llama-3.1-8B-Instruct-Q8_0.gguf",
+          "size": 8540775840,
+          "sha256": "9da71c45c90a821809821244d4971e5e5dfad7eb091f0b8ff0546392393b6283"
+        }
+      ],
+      "mmproj": null,
+      "uncensored": false,
+      "recommendedSampling": {
+        "temperature": 0.6,
+        "topP": 0.9,
+        "topK": 40,
+        "minP": 0.0,
+        "repeatPenalty": 1.05,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "qwen3-8b",
+      "name": "Qwen 3 8B",
+      "params": "8B",
+      "repo": "Qwen/Qwen3-8B-GGUF",
+      "revision": "7c41481f57cb95916b40956ab2f0b139b296d974",
+      "description": "Newer Qwen 8B model with strong reasoning and multilingual support.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "contextLength": 32768,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Qwen3-8B-Q4_K_M.gguf",
+          "size": 5027783488,
+          "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Qwen3-8B-Q5_K_M.gguf",
+          "size": 5851112224,
+          "sha256": "068bae163faa96ad48032daf4e071a6a28fe67d8dcc95367609c2ff165e52738"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Qwen3-8B-Q8_0.gguf",
+          "size": 8709518112,
+          "sha256": "408b955510e196121c1c375201744783b5c9a43c7956d73fc78df54c66e883d6"
+        }
+      ],
+      "mmproj": null,
+      "uncensored": false,
+      "recommendedSampling": {
+        "temperature": 0.7,
+        "topP": 0.8,
+        "topK": 20,
+        "minP": 0.0,
+        "repeatPenalty": 1.0,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "llama-3.1-8b-rp-hero-bigtalker",
+      "name": "Llama 3.1 8B RP BigTalker",
+      "params": "8B",
+      "repo": "DavidAU/L3.1-RP-Hero-BigTalker-8B-GGUF",
+      "revision": "d52dc9c9c152c0e4fd5e2d9cec28c7b164d1ef99",
+      "description": "RP-focused Llama 3.1 for talkative in-character dialogue.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 131072,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "L3.1-RP-Hero-BigTalker-8B-D_AU-Q4_k_m.gguf",
+          "size": 4920763296,
+          "sha256": "2425ca90a6fb9d48d5451550aa2be1d097e8710046a75d02dc40230bd21ac3d8"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "L3.1-RP-Hero-BigTalker-8B-D_AU-q5_k_m.gguf",
+          "size": 5733019040,
+          "sha256": "598650cb0b6964e3187e0a45c756f36706994bcf94ad8d7ab606d788dbd1c44f"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "L3.1-RP-Hero-BigTalker-8B-D_AU-Q8_0.gguf",
+          "size": 8540815104,
+          "sha256": "d6c7e3657da9cf13a241196e0907ae17888476316abfdc8284a2bb69dd284bf1"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 1.0,
+        "topP": 0.95,
+        "topK": 40,
+        "minP": 0.05,
+        "repeatPenalty": 1.05,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "llama-3.1-8b-rp-hero-dirty-harry",
+      "name": "Llama 3.1 8B RP Dirty Harry",
+      "params": "8B",
+      "repo": "DavidAU/L3.1-RP-Hero-Dirty_Harry-8B-GGUF",
+      "revision": "d57f383391f465ad7cccb9076280ea3f2a307038",
+      "description": "RP-focused Llama 3.1 with a stronger, edgier character voice.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 131072,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "L3.1-RP-Hero-Dirty_Harry-8B-D_AU-Q4_k_m.gguf",
+          "size": 4920734816,
+          "sha256": "7cd34766d13bc4d458ab3a63cd7736f8d1f4669436695cd9301dd0d1e42156ee"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "L3.1-RP-Hero-Dirty_Harry-8B-D_AU-q5_k_m.gguf",
+          "size": 5732988000,
+          "sha256": "4400af6434469cd0a6647c94c597467f25f763212c7062ba42bc63b60413f79e"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "L3.1-RP-Hero-Dirty_Harry-8B-D_AU-Q8_0.gguf",
+          "size": 8540771424,
+          "sha256": "4ac0553be5a4e70eb2b1ca714fc82b478fbb87e9d43582e21a03707b69837d9d"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 1.0,
+        "topP": 0.95,
+        "topK": 40,
+        "minP": 0.05,
+        "repeatPenalty": 1.05,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "llama-3.1-8b-rp-hero-inbetween",
+      "name": "Llama 3.1 8B RP InBetween",
+      "params": "8B",
+      "repo": "DavidAU/L3.1-RP-Hero-InBetween-8B-GGUF",
+      "revision": "1a63adb665974df2409459716bfb5efcc9e2d548",
+      "description": "Balanced RP Hero Llama 3.1 for natural roleplay dialogue.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 131072,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "L3.1-RP-Hero-InBetween-8B-D_AU-Q4_k_m.gguf",
+          "size": 4920767200,
+          "sha256": "55243b4c116f78f1309ab0ad4509da45e3fcbedb3ac2868576d25082dd513c24"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "L3.1-RP-Hero-InBetween-8B-D_AU-q5_k_m.gguf",
+          "size": 5733022944,
+          "sha256": "c8cf166222e343299cd223659cea59393252e0073230f9d112cac2759caa0c89"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "L3.1-RP-Hero-InBetween-8B-D_AU-Q8_0.gguf",
+          "size": 8540819008,
+          "sha256": "98a4cf6922288b4f60261f71a0db2855056ba58551a8cc05a9d18531dabdb3a9"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 1.0,
+        "topP": 0.95,
+        "topK": 40,
+        "minP": 0.05,
+        "repeatPenalty": 1.05,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "llama-3.2-7b-rogue-creative-uncensored",
+      "name": "Llama 3.2 7B Rogue Creative",
+      "params": "7B",
+      "repo": "DavidAU/L3.2-Rogue-Creative-Instruct-Uncensored-Abliterated-7B-GGUF",
+      "revision": "5bdbd518ef4c51375db7c50c19a504f0994f2d4d",
+      "description": "Creative roleplay/writing instruct model, uncensored and abliterated.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 131072,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "L3.2-Rogue-Creative-Instruct-Uncensored-Abliterated-7B-D_AU-Q4_k_m.gguf",
+          "size": 4588966592,
+          "sha256": "1647bfc10b606fc206e8d51cd3e0c894cf9a1dba2f6a2289c8f182b659a6e0e5"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "L3.2-Rogue-Creative-Instruct-Uncensored-Abliterated-7B-D_AU-q5_k_m.gguf",
+          "size": 5364486848,
+          "sha256": "4d45a9b228ec11afcf92fe7e7666c522fa8e9ad5aeaa7fbca996000abfb218a0"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "L3.2-Rogue-Creative-Instruct-Uncensored-Abliterated-7B-D_AU-Q8_0.gguf",
+          "size": 8012741312,
+          "sha256": "533022098918f91de3e8b70adebb123996cd8374d0b2cd69a95a718c89ca7c61"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 1.0,
+        "topP": 0.95,
+        "topK": 40,
+        "minP": 0.05,
+        "repeatPenalty": 1.05,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "gemma-2-9b-the-writer",
+      "name": "Gemma 2 9B The Writer",
+      "params": "9B",
+      "repo": "DavidAU/Gemma-The-Writer-9B-GGUF",
+      "revision": "1f9fa13b99875432cb8b3a4859111ae718cbcb7c",
+      "description": "Creative writing Gemma for vivid prose and roleplay scenes.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 8192,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Gemma-The-Writer-9B-D_AU-Q4_k_m.gguf",
+          "size": 5761057728,
+          "sha256": "c1016cdcbdc3dcd29ad96d05ca40c1a6ff03e2e5461bfac440e4731d1baf0e38"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Gemma-The-Writer-9B-D_AU-q5_k_m.gguf",
+          "size": 6647366592,
+          "sha256": "198588ce4641322b10dc8faaa6e40b35d58c030afaf8d45d1cdcf1e4975364e5"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Gemma-The-Writer-9B-D_AU-Q8_0.gguf",
+          "size": 9827148736,
+          "sha256": "f1ac7d5abeedcb9b11e2b9db82cf1241892e73638f5c9dfff1410e475eed901f"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 0.9,
+        "topP": 0.95,
+        "topK": 64,
+        "minP": 0.05,
+        "repeatPenalty": 1.1,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "gemma-2-10b-gutenberg",
+      "name": "Gemma 2 10B Gutenberg",
+      "params": "10B",
+      "repo": "DavidAU/Gemma-The-Writer-J.GutenBerg-10B-GGUF",
+      "revision": "303b8116be306628e149df2fe789e874a2e37cf5",
+      "description": "Story-focused Gemma writer for rich roleplay narration.",
+      "minRamGb": 20,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 8192,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Gemma-The-Writer-J.GutenBerg-10B-D_AU-Q4_k_m.gguf",
+          "size": 6222335584,
+          "sha256": "50e5f0f93e4c5a095a7e0e1aa74edd84a76954445d3efb7cc378fde963164ef6"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Gemma-The-Writer-J.GutenBerg-10B-D_AU-q5_k_m.gguf",
+          "size": 7200394848,
+          "sha256": "6981f4328e72f7470c20bd1d72f9d8cf520c62ef226656de00488719116ab719"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Gemma-The-Writer-J.GutenBerg-10B-D_AU-Q8_0.gguf",
+          "size": 10669649504,
+          "sha256": "320fc4872f011a347d0f70b32389ccad57a0bd6dfd61ab1d37d7403efa27a884"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 0.9,
+        "topP": 0.95,
+        "topK": 64,
+        "minP": 0.05,
+        "repeatPenalty": 1.1,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "gemma-2-10b-restless-quill-uncensored",
+      "name": "Gemma 2 10B Restless Quill",
+      "params": "10B",
+      "repo": "DavidAU/Gemma-The-Writer-N-Restless-Quill-10B-Uncensored-GGUF",
+      "revision": "0e363a323e988c12ecea1441b342e92a92e00d75",
+      "description": "Expressive uncensored Gemma writer for immersive roleplay.",
+      "minRamGb": 20,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 8192,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Gemma-The-Writer-N-Restless-Quill-10B-D_AU-Q4_k_m.gguf",
+          "size": 6100479520,
+          "sha256": "d3a9dc8e9f7dafd6d6ef574ae02db6bd6db76e971343b6b9c4001e8046c9030b"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Gemma-The-Writer-N-Restless-Quill-10B-D_AU-q5_k_m.gguf",
+          "size": 7200394784,
+          "sha256": "9153c854941cea6d676d5679cf310a48db20395ee643779ee590516032e839da"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Gemma-The-Writer-N-Restless-Quill-10B-D_AU-Q8_0.gguf",
+          "size": 10669649440,
+          "sha256": "63a649a4864a1e94080231cf8c73eb0b32fa780cb683548bc0f0af1eb6d5763b"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 0.9,
+        "topP": 0.95,
+        "topK": 64,
+        "minP": 0.05,
+        "repeatPenalty": 1.1,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "gemma-3-4b-uncensored-dbl-x",
+      "name": "Gemma 3 4B Uncensored",
+      "params": "4B",
+      "repo": "DavidAU/Gemma-3-it-4B-Uncensored-DBL-X-GGUF",
+      "revision": "47af8de55aed5c245197880dcdc907dafb04ed67",
+      "description": "Small uncensored Gemma 3 for roleplay chat; runs on modest hardware.",
+      "minRamGb": 8,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 131072,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Gemma-3-it-4B-Uncensored-D_AU-Q4_k_m.gguf",
+          "size": 2709839808,
+          "sha256": "077b7eede1d92903c7e234211cd75af7f22507716e5af817c0bd1371b8202683"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Gemma-3-it-4B-Uncensored-D_AU-q5_k_m.gguf",
+          "size": 3093225408,
+          "sha256": "5b26864f8b90b1cdfd8e51caf420a6f45bb8542eb2a8cbfc3726635d4a4cef29"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Gemma-3-it-4B-Uncensored-D_AU-Q8_0.gguf",
+          "size": 4531657408,
+          "sha256": "5441bc0e8f4df1b79a8ee3aa9f86a3b2e245d3762a82ce6e2e4a275f8bc223bb"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 1.5,
+        "topP": 0.95,
+        "topK": 64,
+        "minP": 0.08,
+        "repeatPenalty": 1.1,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "qwen3-4b-hivemind-uncensored",
+      "name": "Qwen3 4B Hivemind",
+      "params": "4B",
+      "repo": "DavidAU/Qwen3-4B-Hivemind-Instruct-Heretic-Abliterated-Uncensored-NEO-Imatrix-GGUF",
+      "revision": "fa81c1fd6f707e28ec9c5264098cb37e227f1512",
+      "description": "Uncensored Hivemind instruct model for creative roleplay chat.",
+      "minRamGb": 8,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 262144,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Qwen3-4B-Hivemind-Inst-Hrtic-Ablit-Uncensored-Q4_K_M-imat.gguf",
+          "size": 2497280448,
+          "sha256": "f58efbffe2df2271c8b95696aa9b90fca51d502fe109effe30ab009c62261fee"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Qwen3-4B-Hivemind-Inst-Hrtic-Ablit-Uncensored-Q5_K_M-imat.gguf",
+          "size": 2889513408,
+          "sha256": "3d1a0f5726992d7491671ed819e4c9a13e32035db2ef0d25fd4454067df4c318"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Qwen3-4B-Hivemind-Inst-Hrtic-Ablit-Uncensored-Q8_0-imat.gguf",
+          "size": 4280404928,
+          "sha256": "6346b9dba64ace65102f0cd17f7e23f35d1705d09094b48aaf2e2c2e0c7db16d"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 1.25,
+        "topP": 0.8,
+        "topK": 100,
+        "minP": 0.05,
+        "repeatPenalty": 1.05,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "qwen3-6b-hivemind-uncensored",
+      "name": "Qwen3 6B Hivemind",
+      "params": "6B",
+      "repo": "DavidAU/Qwen3-6B-Hivemind-Instruct-Heretic-Abliterated-Uncensored-NEO-Imatrix-GGUF",
+      "revision": "7b066a2cb1506d509eafe1e4891b88a368cc296c",
+      "description": "Mid-size uncensored Hivemind model for richer roleplay.",
+      "minRamGb": 12,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 262144,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Qwen3-6B-Hivemind-Inst-Hrtic-Ablit-Uncensored-Q4_K_M-imat.gguf",
+          "size": 3640208928,
+          "sha256": "7961d267985d6cfe5ce98bf7dd58739f3929b165b9dc761307fee7dc0179a7f8"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Qwen3-6B-Hivemind-Inst-Hrtic-Ablit-Uncensored-Q5_K_M-imat.gguf",
+          "size": 4241174048,
+          "sha256": "0199c27932bb36879e8e070d379e0b138291b0bb6706d37c844de5f24e1c48ea"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Qwen3-6B-Hivemind-Inst-Hrtic-Ablit-Uncensored-Q8_0.gguf",
+          "size": 6318258208,
+          "sha256": "0739b73ab0777ec599238e7a2c4bec04f4e5591a53814fd1de334c80de35ede4"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 1.25,
+        "topP": 0.8,
+        "topK": 100,
+        "minP": 0.05,
+        "repeatPenalty": 1.05,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "qwen3-8b-hivemind-uncensored",
+      "name": "Qwen3 8B Hivemind",
+      "params": "8B",
+      "repo": "DavidAU/Qwen3-8B-Hivemind-Instruct-Heretic-Abliterated-Uncensored-NEO-Imatrix-GGUF",
+      "revision": "97773734e46b47752fa87dbdc222c2d6213c96c6",
+      "description": "Higher-quality uncensored Hivemind model for immersive roleplay.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 262144,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Qwen3-8B-Hivemind-Inst-Hrtic-Ablit-Uncensored-Q4_K_M-imat.gguf",
+          "size": 4669552000,
+          "sha256": "25c95fbfe74e0fca6527076546033f68c79b879c5a2c0c9252e937c59f251c26"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Qwen3-8B-Hivemind-Inst-Hrtic-Ablit-Uncensored-Q5_K_M-imat.gguf",
+          "size": 5454017920,
+          "sha256": "4a2d9a4952637bc12746b41ee1a6a2975eb32744ce991b304c6da904865a8c14"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Qwen3-8B-Hivemind-Inst-Hrtic-Ablit-Uncensored-Q8_0.gguf",
+          "size": 8141600640,
+          "sha256": "f4cc4945942053e0991d23f287e939c6775caed28d10e1e6c6de1dbdd8460bc7"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 1.25,
+        "topP": 0.8,
+        "topK": 100,
+        "minP": 0.05,
+        "repeatPenalty": 1.05,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
+      }
+    },
+    {
+      "id": "qwen3.5-9b-defiant-fable-uncensored",
+      "name": "Qwen3.5 9B Defiant Fable",
+      "params": "9B",
+      "repo": "DavidAU/Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP-GGUF",
+      "revision": "44338b9e1de418f4b7452a8289159d6ae48774cb",
+      "description": "Story/roleplay-focused uncensored Qwen3.5 with strong character voice.",
+      "minRamGb": 16,
+      "vision": false,
+      "multilingual": true,
+      "uncensored": true,
+      "contextLength": 262144,
+      "files": [
+        {
+          "id": "q4_k_m",
+          "quant": "Q4_K_M",
+          "file": "Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-Q4_K_M.gguf",
+          "size": 6828993824,
+          "sha256": "d33db5e583b9c9251402e876443791bc979f12af934bfb0630eadfb456279f84"
+        },
+        {
+          "id": "q5_k_m",
+          "quant": "Q5_K_M",
+          "file": "Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-Q5_K_M.gguf",
+          "size": 7667854624,
+          "sha256": "3138b1069d7a798460eba9cedf7b865f4dbf285b43117d9db549d124797cebbf"
+        },
+        {
+          "id": "q8_0",
+          "quant": "Q8_0",
+          "file": "Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-Q8_0.gguf",
+          "size": 10481052960,
+          "sha256": "a0ed28f9af669f48ff2138f1f016bda3f1b3daf305cc3bb9c501f4c6b48e48a5"
+        }
+      ],
+      "mmproj": null,
+      "recommendedSampling": {
+        "temperature": 1.0,
+        "topP": 0.9,
+        "topK": 40,
+        "minP": 0.05,
+        "repeatPenalty": 1.1,
+        "repeatLastN": 64,
+        "presencePenalty": 0.0,
+        "frequencyPenalty": 0.0,
+        "maxTokens": 0,
+        "seed": -1
       }
     }
   ]
