@@ -1,15 +1,15 @@
 {
-  "version": "0.1.1-alpha.4",
-  "notes": "Model compatibility update.\n\n- VRM 1.0 avatars now stand facing the camera instead of turning away.\n- Arms rest naturally at the sides for both VRM 0.x and VRM 1.0 models.\n- Finger poses, idle motion and reaction gestures look correct on VRM 1.0 models.\n- Model previews render from the front for VRM 1.0 files.\n\nVRM 0.x models keep working exactly as before.\n",
-  "pub_date": "2026-12-13T01:35:06.916Z",
+  "version": "0.1.1-alpha.5",
+  "notes": "Local AI update.\n\n- Local GGUF model catalog (Hugging Face) with family/size/uncensored filters, quant selection, download progress, cancel, and auto-select after download.\n- Advanced Local AI settings: model selector, local LLM server port, and reasoning level (off/low/medium/high/xhigh).\n- Per-model chat sampling settings (temperature, top_p, top_k, min_p, repeat penalty, repeat_last_n, presence/frequency penalties, max_tokens, seed) with auto-save.\n- Recommended defaults for catalog models (HF model-card based) and Reset to default; custom GGUF models supported.\n",
+  "pub_date": "2026-12-15T01:19:52.280Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEF5c2JRS21CcHUxUlZiYzNOUUZaVVVBWUgxU0FBbU1DVTFucjVxQ0gwMDJIaUpHT0ZhaDMvUFRTRW9ncE0ycEpTNkovc1MzTm9MOTBSc1VFZHh4Znc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTI1NjAyCWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYS5hcHAudGFyLmd6CXZlcnNpb246MC4xLjEtYWxwaGEuNApzSm1zcnI3RndvYk1nem5MbjI5Z0FBbGxEMGFid3FHRWtwU3c4UEtLaWFEOU5nOUNxcDlRQnZtczRuV0VkQXR4RXk2SnN2cldwdGZidnRjZXUrQmdBZz09Cg==",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.4/LiveCompanion.Alpha.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUE9qVm9rQlpoZHgzVVRSSC9Cd0VkY2NsZnUvS1lpd2RCWXJmN29ZT0VCdWhPWGRQQyttT3dQTzZjSnhUSUNRMjR3c2Y4VGRkWDcrYnM2YXRYZUh2Z2c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mjk3NTUyCWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYS5hcHAudGFyLmd6CXZlcnNpb246MC4xLjEtYWxwaGEuNQpsa3VIWkVMZmRRcjlXeXN1QkdTNGN1VHVObkFESzlvbWlKeVE2ZG0yTWZIdTJwRDF0b3NtMDNQcTFFWVI5czJ0K1NTbWV3d0U4UXdCbW1VZ3BscnRDQT09Cg==",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.5/LiveCompanion.Alpha.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEdmbXJIUGhmak9uVmFRZEVrZDBkZnpyNE1wNjl1dHlUWWFlY1FXNFM0MW9RT1hjVVJ0YjlmN2pkelBDYi8vTE52ZWFPTVkxQmh3OXJtS2NZVUd3RVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTI1Njg3CWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYV8wLjEuMS1hbHBoYS40X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMS1hbHBoYS40CkQycElTbW9GOXNPci9QWlJ2c3YzU0JOUkY5ekg0dll0TTlkQ0hqa3B5OWw1b242R1Vrbmd4a0tXM2h3bmRLbmpTV2NuSTlxSmU2N1lLckUwYmc0U0JBPT0K",
-      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.4/LiveCompanion.Alpha_0.1.1-alpha.4_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVXNTb29xYm9nUEVDQ1VhanlTWEhPVGtTSzRtRHpUcmhVbGZNby9RVjZWTnlRcExtZEZXVit5UDFvU1AvbHcwQXpnMmhXcy9FMXBwSGgzV2Q3NXlhUE5tem13djFUeHdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mjk3NTc2CWZpbGU6TGl2ZUNvbXBhbmlvbiBBbHBoYV8wLjEuMS1hbHBoYS41X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMS1hbHBoYS41CjFPckJjWUg1TFBFVTdHc20xOUZiMk9RQlVDdDNFRWVoRFI0SHdtVjg2K0hQYUVSdndSMU1MWURwTVg5dzBqMS8zTDQydnVCZVpkdjRld0gwbHgyMkFnPT0K",
+      "url": "https://github.com/ruwee-g/vrm/releases/download/v0.1.1-alpha.5/LiveCompanion.Alpha_0.1.1-alpha.5_x64-setup.exe"
     }
   }
 }
